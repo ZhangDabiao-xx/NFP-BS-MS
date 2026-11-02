@@ -2,6 +2,7 @@ package org.example.beamsearch.algo;
 
 import org.example.beamsearch.blockgenerator.BlockGenerator;
 import org.example.beamsearch.application.PackingRuntimeConfig;
+import org.example.beamsearch.application.PackingDeadline;
 import org.example.beamsearch.application.PackingConvergenceRecorder;
 import org.example.beamsearch.blockgenerator.GeneralBlock;
 import org.example.beamsearch.common.*;
@@ -30,6 +31,7 @@ public class BeamSearch {
     private static final int MAX_TRIPLE_CANDIDATES = 24;
     private static final long TRIPLE_REPACK_TIME_LIMIT_MS = 500;
 
+    /** 当前单板搜索截止时间；初排使用单板上限与全局截止时间中较早者。 */
     private long finishTime = 0;
     /** 最近一次 ImproveByRepack 的只读监控结果。 */
     private RepackStatistics lastRepackStatistics = RepackStatistics.notRun("not_called");
@@ -62,7 +64,7 @@ public class BeamSearch {
      * @return 本次求解结果
      */
     public ExecutionResult solve(int timeLimit, int minCon) {
-        long deadlineMillis = System.currentTimeMillis() + Math.max(1, timeLimit);
+        long deadlineMillis = PackingDeadline.nowMillis() + Math.max(1, timeLimit);
         return solveUntil(deadlineMillis, minCon);
     }
 
@@ -73,19 +75,33 @@ public class BeamSearch {
      * 总耗时也会线性增加。本方法把截止时间传入逐板循环，每张板材只使用
      * 当前全局剩余时间，从而让优先件求解或普通件求解不会越过总预算。</p>
      *
-     * @param deadlineMillis 全局绝对截止时间，使用 System.currentTimeMillis() 的时间基准
+     * @param deadlineMillis 全局绝对截止时间，使用 PackingDeadline.nowMillis() 的时间基准
      * @param minCon 原有的最低装载约束参数
      * @return 截止时间前得到的本次求解结果
      */
     public ExecutionResult solveUntil(long deadlineMillis, int minCon) {
+        return solveUntil(deadlineMillis, minCon, PackingRuntimeConfig.maxBeamWidth());
+    }
+
+    /** 初排可沿用原有束宽上限，时间仍只由全局绝对截止时间决定。 */
+    public ExecutionResult solveUntil(long deadlineMillis, int minCon, int maxBeamWidth) {
+        return solveUntil(deadlineMillis, minCon, maxBeamWidth, Long.MAX_VALUE);
+    }
+
+    /**
+     * 初始排样同时限制单板搜索和整个案例；单板到时继续下一张板，全局到时停止。
+     * 普通候选插入等旧入口不传单板限制，继续沿用它们的全局截止时间。
+     */
+    public ExecutionResult solveUntil(long deadlineMillis, int minCon, int maxBeamWidth,
+                                       long perBoardTimeMs) {
         ExecutionResult exeResult = new ExecutionResult();
         int containerNum = 1;
         State endState = null;
-        long start = System.currentTimeMillis();
+        long start = PackingDeadline.nowMillis();
 
         // 后续阶段可能在进入本方法前已经耗尽全局预算。此时直接返回
         // 初始未排数量，避免为了生成候选块又额外消耗无效时间。
-        if (System.currentTimeMillis() >= deadlineMillis) {
+        if (PackingDeadline.nowMillis() >= deadlineMillis) {
             int[] initialFreeBoxes = new int[inst.boxes.length];
             for (int i = 0; i < inst.boxes.length; i++) {
                 initialFreeBoxes[i] = inst.boxes[i].count;
@@ -95,7 +111,7 @@ public class BeamSearch {
         }
 
         GeneralBlock[] allBlocks = new BlockGenerator(inst).generateSingleBlock(true);
-        while (allBlocks.length > 0 && System.currentTimeMillis() < deadlineMillis) {
+        while (allBlocks.length > 0 && PackingDeadline.nowMillis() < deadlineMillis) {
             System.out.println("Start nesting on the " + containerNum + "th large board, remaining blocks count: " + allBlocks.length);
             State initialState;
             if (containerNum == 1) {
@@ -104,17 +120,26 @@ public class BeamSearch {
                 initialState = State.initState(endState, spaceManager);
             }
 
-            // 当前板材只使用全局截止时间前的剩余时间，避免逐板重复计时。
-            long remainingTime = deadlineMillis - System.currentTimeMillis();
-            int boardTime = (int) Math.min(Integer.MAX_VALUE, Math.max(1, remainingTime));
+            // 单板上限与全局剩余时间取较小值；单板到时不等于整个案例超时。
+            long boardStart = PackingDeadline.nowMillis();
+            long remainingTime = Math.max(0L, deadlineMillis - boardStart);
+            int boardTime = (int) Math.min(Integer.MAX_VALUE,
+                    Math.min(Math.max(1L, perBoardTimeMs), Math.max(1L, remainingTime)));
+            long boardDeadline = Math.min(deadlineMillis, boardStart + boardTime);
 
             // 把单张板材的搜索抽成独立方法，后续阶段可以从已有空间继续搜索。
-            endState = searchOneBoard(
-                    initialState,
-                    boardTime,
-                    minCon,
-                    0,
-                    PackingRuntimeConfig.maxBeamWidth());
+            endState = searchOneBoardUntil(initialState, boardTime, minCon, 0,
+                    maxBeamWidth, boardDeadline);
+            if (!hasPlacedWorkpiece(initialState, endState) && PackingDeadline.nowMillis() < deadlineMillis) {
+                endState = completeBoardGreedilyUntil(initialState, deadlineMillis);
+            }
+            if (!hasPlacedWorkpiece(initialState, endState)) {
+                if (PackingDeadline.nowMillis() < deadlineMillis) {
+                    throw new IllegalStateException("No remaining workpiece fits a new board.");
+                }
+                fillUnplacedBoxes(exeResult, initialState.getFreeBoxes(), null);
+                return exeResult;
+            }
 
             allBlocks = endState.availableBlocks;
 
@@ -124,7 +149,7 @@ public class BeamSearch {
             exeResult.boardStates.add(createBoardStateSnapshot(exeResult.solution));
             exeResult.unplacedBoxes = new ArrayList<Box>();
             System.out.println("Utilization of the " + containerNum + "th large board: " + exeResult.solution.getUtilization() + ", Time taken for this board: "
-                    + ((System.currentTimeMillis() - start) * 0.001) + "s");
+                    + ((PackingDeadline.nowMillis() - start) * 0.001) + "s");
             System.out.println("-------------------------------------------------------------------");
             containerNum++;
         }
@@ -162,7 +187,7 @@ public class BeamSearch {
         ExecutionResult exeResult = new ExecutionResult();
         int containerNum = 1;
         State endState = null;
-        long start = System.currentTimeMillis();
+        long start = PackingDeadline.nowMillis();
         int boardTime = toPositiveIntMillis(perBoardTimeMs);
         int boundedBeamWidth = Math.max(4, maxBeamWidth);
 
@@ -170,7 +195,7 @@ public class BeamSearch {
         while (allBlocks.length > 0) {
             System.out.println("Start nesting on the " + containerNum
                     + "th large board, remaining blocks count: " + allBlocks.length
-                    + ", per-board search budget: " + boardTime + "ms, max beam width: "
+                    + ", per-board search budget: " + (boardTime / 1000.0) + "s, max beam width: "
                     + boundedBeamWidth);
             State initialState = containerNum == 1
                     ? State.createInitState(inst, spaceManager, allBlocks)
@@ -197,7 +222,7 @@ public class BeamSearch {
             exeResult.unplacedBoxes = new ArrayList<>();
             System.out.println("Utilization of the " + containerNum + "th large board: "
                     + exeResult.solution.getUtilization() + ", Time taken for this board: "
-                    + ((System.currentTimeMillis() - start) * 0.001) + "s");
+                    + ((PackingDeadline.nowMillis() - start) * 0.001) + "s");
             System.out.println("-------------------------------------------------------------------");
             containerNum++;
         }
@@ -236,8 +261,13 @@ public class BeamSearch {
      * 完成当前板材。该路径只用于保证进度，不参与正常候选比较。
      */
     private State completeBoardGreedily(State initialState) {
+        return completeBoardGreedilyUntil(initialState, Long.MAX_VALUE);
+    }
+
+    /** 截止后禁止通过无时限贪心兜底继续补排。 */
+    private State completeBoardGreedilyUntil(State initialState, long deadlineMillis) {
         State state = initialState;
-        while (state.hasFreeSpace()) {
+        while (state.hasFreeSpace() && PackingDeadline.nowMillis() < deadlineMillis) {
             Space space = state.chooseBestSpace();
             GeneralBlock block = state.chooseBestBlock(space);
             state = block == null ? state.deleteSpace(space) : state.packBlock(space, block);
@@ -254,7 +284,7 @@ public class BeamSearch {
      *
      * @param seedBoards 优先件阶段产生的板材快照
      * @param allowedTypes 与 inst.boxes 对应的可继续排样类型
-     * @param deadlineMillis 全局绝对截止时间，使用 System.currentTimeMillis() 的时间基准
+     * @param deadlineMillis 全局绝对截止时间，使用 PackingDeadline.nowMillis() 的时间基准
      * @return 插入普通件后的板材结果
      */
     public ExecutionResult packIntoExistingBoardsUntil(List<BoardStateSnapshot> seedBoards,
@@ -272,7 +302,7 @@ public class BeamSearch {
 
         // 如果前一阶段已经耗尽总预算，不再生成普通件候选块，但仍然需要
         // 原样复制所有优先件 seedBoard，保证 Sp 的结构和数量不丢失。
-        if (System.currentTimeMillis() >= deadlineMillis) {
+        if (PackingDeadline.nowMillis() >= deadlineMillis) {
             for (BoardStateSnapshot seedBoard : seedBoards) {
                 Solution unchangedSolution = seedBoard.toSolution(inst);
                 result.solutions.add(unchangedSolution);
@@ -294,13 +324,20 @@ public class BeamSearch {
                                  int minCon,
                                  int volumeType,
                                  int maxBeamWidth) {
+        return searchOneBoardUntil(initialState, timeLimit, minCon, volumeType, maxBeamWidth, Long.MAX_VALUE);
+    }
+
+    /** 第一层扩展及其完成估计同样服从传入的绝对截止时间。 */
+    private State searchOneBoardUntil(State initialState, int timeLimit, int minCon, int volumeType,
+                                      int maxBeamWidth, long deadlineMillis) {
         Node bestNode = new Node();
-        long startTime = System.currentTimeMillis();
-        finishTime = startTime + Math.max(1, timeLimit);
+        State bestPartialState = initialState;
+        long startTime = PackingDeadline.nowMillis();
+        finishTime = Math.min(deadlineMillis, startTime + Math.max(1, timeLimit));
 
         int availableBlockCount = initialState.availableBlocks.length;
         for (int width = 4;
-             width <= maxBeamWidth && System.currentTimeMillis() < finishTime;
+             width <= maxBeamWidth && PackingDeadline.nowMillis() < finishTime;
              width <<= 1) {
             if (width > availableBlockCount / 3 && width != 4 && minCon > 330) {
                 break;
@@ -311,7 +348,7 @@ public class BeamSearch {
             root.state = initialState;
             newNodes.add(root);
 
-            if (System.currentTimeMillis() >= finishTime && width > 4) {
+            if (PackingDeadline.nowMillis() >= finishTime) {
                 break;
             }
 
@@ -319,12 +356,12 @@ public class BeamSearch {
                 int limit = newNodes.size();
                 TreeSet<Node> offspring = new TreeSet<>();
 
-                if (System.currentTimeMillis() >= finishTime && width > 4) {
+                if (PackingDeadline.nowMillis() >= finishTime) {
                     break;
                 }
 
                 for (int i = 0; i < limit; i++) {
-                    if (System.currentTimeMillis() >= finishTime && width > 4) {
+                    if (PackingDeadline.nowMillis() >= finishTime) {
                         break;
                     }
 
@@ -334,14 +371,21 @@ public class BeamSearch {
                             ? width * width
                             : width;
 
-                    blockSearch(currentNode.state, childCount, children, volumeType);
+                    blockSearch(currentNode.state, childCount, children, volumeType, finishTime);
 
-                    if (children.isEmpty()) {
+                    if (currentNode.state.getPackedVolume() > bestPartialState.getPackedVolume()) {
+                        bestPartialState = currentNode.state;
+                    }
+                    if (children.isEmpty() && PackingDeadline.nowMillis() < finishTime) {
                         if (currentNode.score >= bestNode.score) {
                             bestNode = currentNode;
                         }
                     } else {
                         for (Node child : children) {
+                            // 截止前已产生的部分放置仍是合法解，不能因尚未到叶节点而丢失。
+                            if (child.state.getPackedVolume() > bestPartialState.getPackedVolume()) {
+                                bestPartialState = child.state;
+                            }
                             update(offspring, width, child);
                         }
                     }
@@ -351,7 +395,7 @@ public class BeamSearch {
                     newNodes.add(node);
                 }
 
-                if (System.currentTimeMillis() >= finishTime && width > 4) {
+                if (PackingDeadline.nowMillis() >= finishTime) {
                     break;
                 }
             }
@@ -364,7 +408,7 @@ public class BeamSearch {
         }
 
         // 没有可扩展候选时，root 仍然是一个有效状态。
-        return bestNode.state == null ? initialState : bestNode.state;
+        return bestNode.state == null ? bestPartialState : bestNode.state;
     }
 
     /**
@@ -388,7 +432,7 @@ public class BeamSearch {
         List<BoardStateSnapshot> remainingBoards = new ArrayList<>(seedBoards);
 
         while (!remainingBoards.isEmpty()) {
-            if (System.currentTimeMillis() >= deadlineMillis) {
+            if (PackingDeadline.nowMillis() >= deadlineMillis) {
                 appendUnchangedBoards(result, remainingBoards);
                 break;
             }
@@ -429,7 +473,7 @@ public class BeamSearch {
      * @param original 当前选定的 Sp 板材快照。
      * @param freeBoxes 混合实例中每种普通件尚未使用的数量；成功时会原地扣减。
      * @param allowedTypes 普通件类型允许掩码。
-     * @param remainingBoardCount 包含当前 Sp 在内、尚待处理的 Sp 数量，用于均分候选验证时间。
+     * @param remainingBoardCount 包含当前 Sp 在内、尚待处理的 Sp 数量（保留内部调用签名）。
      * @param deadlineMillis 当前案例排样的全局绝对截止时间，单位为毫秒。
      * @return 已提交零个或多个普通件后的 Sp 快照；失败候选不会改变布局。
      */
@@ -441,7 +485,7 @@ public class BeamSearch {
         BoardStateSnapshot currentBoard = original;
         Set<Integer> rejectedTypeIndexes = new HashSet<>();
 
-        while (System.currentTimeMillis() < deadlineMillis) {
+        while (PackingDeadline.nowMillis() < deadlineMillis) {
             CandidateItem candidate = nextCandidateItem(freeBoxes, allowedTypes, rejectedTypeIndexes);
             if (candidate == null) {
                 break;
@@ -452,10 +496,8 @@ public class BeamSearch {
                 continue;
             }
 
-            long remainingCandidateCount = remainingCandidateItemCount(
-                    freeBoxes, allowedTypes, rejectedTypeIndexes);
-            long candidateDeadline = candidateRepackDeadline(
-                    deadlineMillis, remainingCandidateCount, remainingBoardCount);
+            // 插入阶段仅共享全局截止时间，不再另设候选五秒上限或均分时间片。
+            long candidateDeadline = deadlineMillis;
             BoardStateSnapshot repackedBoard = repackBoardWithCandidate(
                     currentBoard, candidate.box(), candidateDeadline);
             if (repackedBoard == null) {
@@ -536,7 +578,7 @@ public class BeamSearch {
     private BoardStateSnapshot repackBoardWithCandidate(BoardStateSnapshot board,
                                                          Box candidate,
                                                          long candidateDeadlineMillis) {
-        if (board == null || candidate == null || System.currentTimeMillis() >= candidateDeadlineMillis) {
+        if (board == null || candidate == null || PackingDeadline.nowMillis() >= candidateDeadlineMillis) {
             return null;
         }
 
@@ -605,66 +647,6 @@ public class BeamSearch {
             }
         }
         return result.solutions.get(0).getPlacedCuboid().size() == expectedPieceCount;
-    }
-
-    /**
-     * 按剩余普通件数量估算当前和后续 Sp 仍可能执行的候选验证次数。
-     *
-     * @param freeBoxes 各普通件类型尚未使用的数量。
-     * @param allowedTypes 普通件类型允许掩码。
-     * @param rejectedTypeIndexes 当前 Sp 已失败、不会再次验证的类型下标。
-     * @return 至少为 1 的剩余物理候选件数量估计。
-     */
-    private long remainingCandidateItemCount(int[] freeBoxes,
-                                             boolean[] allowedTypes,
-                                             Set<Integer> rejectedTypeIndexes) {
-        long count = 0L;
-        for (int index = 0; index < freeBoxes.length; index++) {
-            boolean allowed = allowedTypes == null
-                    || (index < allowedTypes.length && allowedTypes[index]);
-            if (allowed && !rejectedTypeIndexes.contains(index)) {
-                count += Math.max(0, freeBoxes[index]);
-            }
-        }
-        return Math.max(1L, count);
-    }
-
-    /**
-     * 为一次候选整体重排分配时间片。
-     *
-     * @param globalDeadlineMillis 插入阶段的绝对截止时间，单位为毫秒；
-     *                             {@link Long#MAX_VALUE} 表示插入阶段不设总时限。
-     * @param remainingCandidateCount 当前和后续待尝试的物理普通件数量估计。
-     * @param remainingBoardCount 包含当前 Sp 在内的尚待处理 Sp 数量。
-     * @return 本次候选验证的绝对截止时间；无总时限时仅受单次验证上限约束。
-     */
-    private long candidateRepackDeadline(long globalDeadlineMillis,
-                                         long remainingCandidateCount,
-                                         int remainingBoardCount) {
-        long now = System.currentTimeMillis();
-        long configuredLimit = PackingRuntimeConfig.candidateRepackTimeLimitMs();
-        if (globalDeadlineMillis == Long.MAX_VALUE) {
-            return addMillisSaturated(now, configuredLimit);
-        }
-        long remainingMillis = Math.max(0L, globalDeadlineMillis - now);
-        long attemptCount = Math.max(1L, remainingCandidateCount * Math.max(1, remainingBoardCount));
-        long fairShareMillis = Math.max(1L, remainingMillis / attemptCount);
-        long allocatedMillis = Math.max(1L, Math.min(fairShareMillis, configuredLimit));
-        return Math.min(globalDeadlineMillis, addMillisSaturated(now, allocatedMillis));
-    }
-
-    /**
-     * 计算不发生 long 溢出的未来时间戳。
-     *
-     * @param currentMillis 当前时间戳，单位为毫秒。
-     * @param durationMillis 需要增加的时长，单位为毫秒。
-     * @return 饱和到 {@link Long#MAX_VALUE} 的未来时间戳。
-     */
-    private long addMillisSaturated(long currentMillis, long durationMillis) {
-        if (durationMillis <= 0L || currentMillis >= Long.MAX_VALUE - durationMillis) {
-            return Long.MAX_VALUE;
-        }
-        return currentMillis + durationMillis;
     }
 
     /**
@@ -827,11 +809,11 @@ public class BeamSearch {
         root.state = state;
         bestNode = root;
         newNodes.add(root);
-        while (!newNodes.isEmpty() && System.currentTimeMillis() < deadlineMillis) {
+        while (!newNodes.isEmpty() && PackingDeadline.nowMillis() < deadlineMillis) {
             int limit = newNodes.size();
             TreeSet<Node> offspring = new TreeSet<Node>();
             for (int i = 0; i < limit; i++) {
-                if (System.currentTimeMillis() >= deadlineMillis) {
+                if (PackingDeadline.nowMillis() >= deadlineMillis) {
                     break;
                 }
                 Node curNode = newNodes.poll();
@@ -904,18 +886,26 @@ public class BeamSearch {
     /** 可选的只读收敛采样器；原有入口传 null，不分配采样数据或改变搜索行为。 */
     public ExecutionResult ImproveByRepack(ExecutionResult executionResult, double maxTime, Random random,
                                            int lowerBound, PackingConvergenceRecorder.Stage progress) {
+        return ImproveByRepack(executionResult, maxTime, random, lowerBound, progress, Long.MAX_VALUE);
+    }
+
+    /** 相对局部预算与绝对案例截止时间取较早者，避免状态整理后重新启动计时。 */
+    public ExecutionResult ImproveByRepack(ExecutionResult executionResult, double maxTime, Random random,
+                                           int lowerBound, PackingConvergenceRecorder.Stage progress,
+                                           long absoluteDeadlineMillis) {
         if (lowerBound < 0) {
             throw new IllegalArgumentException("Lower bound must be nonnegative.");
         }
         System.out.println("Start improving solution by repacking.");
-        long startTime = System.currentTimeMillis();
+        long startTime = PackingDeadline.nowMillis();
         int containerNum = executionResult.solutions.size();
         RepackStatistics statistics = new RepackStatistics();
         statistics.executed = true;
         statistics.requestedTimeLimitMs = Math.max(0L, Math.round(maxTime * 1000.0));
         statistics.boardCountBefore = containerNum;
-        long deadlineMillis = statistics.requestedTimeLimitMs >= Long.MAX_VALUE - startTime
-                ? Long.MAX_VALUE : startTime + statistics.requestedTimeLimitMs;
+        long deadlineMillis = Math.min(absoluteDeadlineMillis,
+                statistics.requestedTimeLimitMs >= Long.MAX_VALUE - startTime
+                        ? Long.MAX_VALUE : startTime + statistics.requestedTimeLimitMs);
         boolean expansionAllowed = containerNum >= MIN_INITIAL_BOARDS_FOR_EXPANSION;
         int receiverLimit = BASE_RECEIVER_LIMIT;
         statistics.maxReceiverCount = receiverLimit;
@@ -938,7 +928,7 @@ public class BeamSearch {
         while (true) {
             statistics.outerLoopIterations++;
             // 时间上限仍然是全局优化的第一停止条件。
-            if ((System.currentTimeMillis() - startTime) * 0.001 >= maxTime) {
+            if (PackingDeadline.nowMillis() >= deadlineMillis) {
                 statistics.timeLimitReached = true;
                 statistics.stopReason = "time_limit_reached";
                 break;
@@ -1040,7 +1030,7 @@ public class BeamSearch {
 
             long pairGenerationStartNanos = System.nanoTime();
             ArrayList<Integer> pairSet = new ArrayList<>();
-            for (int i = 0; i < newSolutions.size(); i++) {
+            for (int i = 0; i < newSolutions.size() && PackingDeadline.nowMillis() < deadlineMillis; i++) {
                 if (newSolutions.get(i).getUtilization() > maxUtilization) {
                     continue;
                 }
@@ -1050,7 +1040,7 @@ public class BeamSearch {
                 // 当总板材数较少时无法执行真正的减板优化。
                 pairSet.add(i * containerNum + i);
 
-                for (int j = i + 1; j < newSolutions.size(); j++) {
+                for (int j = i + 1; j < newSolutions.size() && PackingDeadline.nowMillis() < deadlineMillis; j++) {
                     if ((newSolutions.get(i).getUtilization() > allAvgUtilization && newSolutions.get(j).getUtilization() > allAvgUtilization)
                             || newSolutions.get(j).getUtilization() > maxUtilization) {
                         continue;
@@ -1091,7 +1081,7 @@ public class BeamSearch {
             // 无改进时会在完整遍历后退出；有改进时重新遍历，最终由时间
             // 上限或完整无改进遍历控制，避免在 1000 次时提前截断。
             while (unplacedBox.size() > 0) {
-                if ((System.currentTimeMillis() - startTime) * 0.001 >= maxTime) {
+                if (PackingDeadline.nowMillis() >= deadlineMillis) {
                     break;
                 }
 
@@ -1114,7 +1104,7 @@ public class BeamSearch {
                 Instance newInst = new Instance(inst, boxs);
                 long pairRepackStartNanos = System.nanoTime();
                 long attemptDeadline = triple
-                        ? Math.min(deadlineMillis, System.currentTimeMillis() + TRIPLE_REPACK_TIME_LIMIT_MS)
+                        ? Math.min(deadlineMillis, PackingDeadline.nowMillis() + TRIPLE_REPACK_TIME_LIMIT_MS)
                         : deadlineMillis;
                 ExecutionResult newSol = solveRepackCandidate(newInst, receivers.length, decNode, attemptDeadline);
                 long pairRepackElapsedMs = elapsedMillis(pairRepackStartNanos);
@@ -1153,7 +1143,7 @@ public class BeamSearch {
                                 "\t\t Improve solution by repack " + unplacedBoxVol / inst.length / inst.width
                                 + "->" + newSol.unplacedBoxesVol / inst.length / inst.width + " , unplacedBoxesSize:"
                                 + newSol.unplacedBoxes.size());
-                        System.out.println("currentRepackCostTime:" + ((System.currentTimeMillis() - startTime) * 0.001)
+                        System.out.println("currentRepackCostTime:" + ((PackingDeadline.nowMillis() - startTime) * 0.001)
                                 + "s , currentRepackMaxTime:" + maxTime + "s");
                         unplacedBox = newSol.unplacedBoxes;
                         unplacedBoxVol = newSol.unplacedBoxesVol;
@@ -1235,7 +1225,7 @@ public class BeamSearch {
         }
         statistics.noImprovementSweeps = noImprovementSweeps;
         statistics.boardCountAfter = executionResult.solutions.size();
-        statistics.elapsedTimeMs = Math.max(0L, System.currentTimeMillis() - startTime);
+        statistics.elapsedTimeMs = Math.max(0L, PackingDeadline.nowMillis() - startTime);
         return executionResult;
     }
 
@@ -1248,7 +1238,7 @@ public class BeamSearch {
     ExecutionResult rebuildDonor(Instance instance, long deadlineMillis) {
         GeneralBlock[] blocks = new BlockGenerator(instance).generateSingleBlock(true);
         State state = State.createMultipleInitState(instance, spaceManager, blocks, 1);
-        while (state.hasFreeSpace() && System.currentTimeMillis() < deadlineMillis) {
+        while (state.hasFreeSpace() && PackingDeadline.nowMillis() < deadlineMillis) {
             Space space = state.chooseBestSpace();
             GeneralBlock block = state.chooseBestBlock(space);
             state = block == null ? state.deleteSpace(space) : state.packBlock(space, block);
@@ -1448,7 +1438,7 @@ public class BeamSearch {
     }
 
     private void blockSearch(State state, int width, ArrayList<Node> child, int volumeType, long deadlineMillis) {
-        if (System.currentTimeMillis() >= deadlineMillis) {
+        if (PackingDeadline.nowMillis() >= deadlineMillis) {
             return;
         }
         if (state.hasFreeSpace()) {
@@ -1460,7 +1450,7 @@ public class BeamSearch {
                 blockSearch(newState, width, child, volumeType, deadlineMillis);
             } else {
                 for (GeneralBlock pb : candidate) {
-                    if (System.currentTimeMillis() >= deadlineMillis) {
+                    if (PackingDeadline.nowMillis() >= deadlineMillis) {
                         break;
                     }
                     State newState = state.packBlock(space, pb);
@@ -1480,7 +1470,7 @@ public class BeamSearch {
     private double completeSolution(State initState, int volumeType, long deadlineMillis) {
         double score = 0;
         State state = initState;
-        while (state.hasFreeSpace() && System.currentTimeMillis() < deadlineMillis) {
+        while (state.hasFreeSpace() && PackingDeadline.nowMillis() < deadlineMillis) {
             Space space = state.chooseBestSpace();
             GeneralBlock block = state.chooseBestBlock(space);
             if (block == null) {

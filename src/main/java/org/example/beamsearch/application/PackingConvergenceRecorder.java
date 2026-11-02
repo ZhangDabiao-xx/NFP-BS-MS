@@ -28,7 +28,7 @@ public final class PackingConvergenceRecorder implements AutoCloseable {
     public static final String ORDINARY = "ordinary";
 
     private static final ThreadLocal<PackingConvergenceRecorder> ACTIVE = new ThreadLocal<>();
-    private static final String HEADER = "sequence,elapsed_ms,event,board_count,total_rectangle_area,board_area,"
+    private static final String HEADER = "sequence,elapsed_s,event,board_count,total_rectangle_area,board_area,"
             + "min_board_utilization,equivalent_board_count,overall_utilization,score_u_squared,"
             + "best_score_u_squared,attempt_count,partial_transfer_count,board_reduction_count,stop_reason";
 
@@ -45,6 +45,8 @@ public final class PackingConvergenceRecorder implements AutoCloseable {
     private final Path outputDirectory;
     private final LongSupplier clock;
     private final Map<String, Stage> stages = new LinkedHashMap<>();
+    /** 未启动阶段可由协调器写明超时原因，不能误标为“没有对应工件”。 */
+    private final Map<String, String> skippedReasons = new LinkedHashMap<>();
 
     private PackingConvergenceRecorder(Config config, Path outputDirectory, LongSupplier clock) {
         this.config = config;
@@ -90,6 +92,14 @@ public final class PackingConvergenceRecorder implements AutoCloseable {
         return stage;
     }
 
+    /** 仅修改结束后要写出的诊断信息，不启动或改变搜索。 */
+    static void skipped(String name, String reason) {
+        PackingConvergenceRecorder recorder = ACTIVE.get();
+        if (recorder != null && !recorder.stages.containsKey(name)) {
+            recorder.skippedReasons.put(name, reason);
+        }
+    }
+
     /** 案例求解退出后统一落盘，并始终清理线程状态，避免串到下一个案例。 */
     @Override
     public void close() throws IOException {
@@ -110,7 +120,7 @@ public final class PackingConvergenceRecorder implements AutoCloseable {
             if (stage == null) {
                 // 阶段不存在时评分留空，绘图程序可以明确跳过，而不是误画为零分。
                 writer.write(String.join(",", "0", "0", "skipped", "0", "", "", "", "", "", "", "",
-                        "0", "0", "0", missingReason));
+                        "0", "0", "0", skippedReasons.getOrDefault(name, missingReason)));
                 writer.newLine();
             } else {
                 for (int i = 0; i < stage.rows.size(); i++) {
@@ -179,7 +189,7 @@ public final class PackingConvergenceRecorder implements AutoCloseable {
         }
 
         private void record(long now, String event, RepackStatistics statistics, String reason) {
-            rows.add(new Row(Math.max(0.0, (now - startNanos) / 1_000_000.0), event, current, bestScore,
+            rows.add(new Row(Math.max(0.0, (now - startNanos) / 1_000_000_000.0), event, current, bestScore,
                     statistics == null ? 0 : statistics.pairRepackAttempts + statistics.tripleRepackAttempts,
                     statistics == null ? 0 : statistics.committedPartialTransfers,
                     statistics == null ? 0 : statistics.boardReductions, reason));
@@ -209,10 +219,10 @@ public final class PackingConvergenceRecorder implements AutoCloseable {
     private record Metrics(int boards, double minimum, double equivalent, double utilization, double score) { }
 
     /** 保存标量快照，后续布局更改不会影响已经采集的历史行。 */
-    private record Row(double elapsedMs, String event, Metrics metrics, double bestScore,
+    private record Row(double elapsedSeconds, String event, Metrics metrics, double bestScore,
                        long attempts, long transfers, long reductions, String reason) {
         String toCsv(int sequence, double totalArea, double boardArea) {
-            return sequence + "," + elapsedMs + "," + event + "," + metrics.boards() + "," + totalArea
+            return sequence + "," + elapsedSeconds + "," + event + "," + metrics.boards() + "," + totalArea
                     + "," + boardArea + "," + metrics.minimum() + "," + metrics.equivalent()
                     + "," + metrics.utilization() + "," + metrics.score() + "," + bestScore
                     + "," + attempts + "," + transfers + "," + reductions + "," + reason;

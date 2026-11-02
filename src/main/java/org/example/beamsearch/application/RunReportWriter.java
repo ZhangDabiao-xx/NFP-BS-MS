@@ -53,7 +53,7 @@ public final class RunReportWriter {
         }
 
         JsonObject report = new JsonObject();
-        report.addProperty("schemaVersion", "1.2");
+        report.addProperty("schemaVersion", "1.3");
         report.addProperty("caseName", caseName == null || caseName.isBlank() ? "unknown" : caseName);
         report.addProperty("priorityBoardCount", Math.max(0, result.priorityBoardCount));
         report.addProperty("ordinaryBoardCount", Math.max(0, result.ordinaryBoardCount));
@@ -64,7 +64,13 @@ public final class RunReportWriter {
         report.addProperty("placedWorkpieceCount", Math.max(0, placedWorkpieceCount));
         report.addProperty("unplacedWorkpieceCount", countUnplacedWorkpieces(result));
 
-        report.add("timingMs", timing(result));
+        report.add("timingSeconds", timing(result));
+        report.addProperty("timeUnit", "seconds");
+        report.addProperty("timedOut", result.timedOut);
+        report.addProperty("timeoutStage", result.timeoutStage);
+        report.addProperty("complete", result.complete);
+        report.addProperty("status", result.timedOut ? "TIMEOUT" : "COMPLETED");
+        report.addProperty("boardCountScope", result.complete ? "complete_solution" : "partial_layout");
         report.add("repackMonitoring", repackMonitoring(result));
         report.add("verification", verification(result, inputWorkpieceCount, placedWorkpieceCount));
         if (result.rectangleLowerBound != null) {
@@ -90,11 +96,11 @@ public final class RunReportWriter {
         detail.addProperty("dffBound", bound.dffBound());
         detail.addProperty("bmBound", bound.bmBound());
         detail.addProperty("ccm1Bound", bound.ccm1Bound());
-        detail.addProperty("calculationTimeMs", bound.elapsedNanos() / 1_000_000.0);
+        detail.addProperty("calculationTimeSeconds", bound.elapsedNanos() / 1_000_000_000.0);
         detail.addProperty("initialBoardCount", result.priorityRepackStatistics.boardCountBefore);
         detail.addProperty("finalBoardCount", solutionCount(result));
-        detail.addProperty("boardGap", solutionCount(result) - bound.lowerBound());
-        detail.addProperty("reached", solutionCount(result) == bound.lowerBound());
+        detail.addProperty("boardGap", result.complete ? solutionCount(result) - bound.lowerBound() : null);
+        detail.addProperty("reached", result.complete && solutionCount(result) == bound.lowerBound());
         detail.addProperty("stopReason", result.priorityRepackStatistics.stopReason);
         return detail;
     }
@@ -102,17 +108,21 @@ public final class RunReportWriter {
     /** 将各排样阶段已经记录的实际耗时写入报告。 */
     private static JsonObject timing(ExecutionResult result) {
         JsonObject timing = new JsonObject();
-        timing.addProperty("prioritySolve", nonNegative(result.prioritySolveTimeMs));
-        timing.addProperty("priorityOptimize", nonNegative(result.priorityOptimizeTimeMs));
-        timing.addProperty("ordinaryInsertion", nonNegative(result.ordinaryInsertionTimeMs));
-        timing.addProperty("ordinarySolve", nonNegative(result.ordinarySolveTimeMs));
-        timing.addProperty("ordinaryOptimize", nonNegative(result.ordinaryOptimizeTimeMs));
+        timing.addProperty("prioritySolve", seconds(result.prioritySolveTimeMs));
+        timing.addProperty("priorityOptimize", seconds(result.priorityOptimizeTimeMs));
+        timing.addProperty("ordinaryInsertion", seconds(result.ordinaryInsertionTimeMs));
+        timing.addProperty("ordinarySolve", seconds(result.ordinarySolveTimeMs));
+        timing.addProperty("ordinaryOptimize", seconds(result.ordinaryOptimizeTimeMs));
         // 下界开销单列；totalOptimization 仍只统计正式优化，totalPacking 包含下界计算。
-        timing.addProperty("priorityLowerBound", stageLowerBoundTimeMs(result.priorityRepackStatistics));
-        timing.addProperty("ordinaryLowerBound", stageLowerBoundTimeMs(result.ordinaryRepackStatistics));
-        timing.addProperty("initialPacking", nonNegative(result.initialPackingTimeMs));
-        timing.addProperty("totalOptimization", nonNegative(result.totalSolveTimeMs));
-        timing.addProperty("totalPacking", nonNegative(result.totalPackingTimeMs));
+        timing.addProperty("priorityLowerBound", seconds(stageLowerBoundTimeMs(result.priorityRepackStatistics)));
+        timing.addProperty("ordinaryLowerBound", seconds(stageLowerBoundTimeMs(result.ordinaryRepackStatistics)));
+        timing.addProperty("initialPacking", seconds(result.initialPackingTimeMs));
+        timing.addProperty("totalOptimization", seconds(result.totalSolveTimeMs));
+        timing.addProperty("totalPacking", seconds(result.totalPackingTimeMs));
+        timing.addProperty("nfpStitching", seconds(result.nfpTimeMs));
+        timing.addProperty("globalPackingLimit", seconds(result.packingTimeLimitMs));
+        timing.addProperty("priorityStageAllocation", seconds(result.priorityStageBudgetMs));
+        timing.addProperty("totalAlgorithm", seconds(result.nfpTimeMs + result.totalPackingTimeMs));
         return timing;
     }
 
@@ -133,32 +143,32 @@ public final class RunReportWriter {
         JsonObject report = new JsonObject();
         report.addProperty("executed", value.executed);
         report.addProperty("stopReason", value.stopReason);
-        report.addProperty("requestedTimeLimitMs", nonNegative(value.requestedTimeLimitMs));
-        report.addProperty("elapsedTimeMs", nonNegative(value.elapsedTimeMs));
-        report.addProperty("unusedTimeLimitMs", Math.max(0L,
-                value.requestedTimeLimitMs - value.elapsedTimeMs));
+        report.addProperty("requestedTimeLimitSeconds", seconds(value.requestedTimeLimitMs));
+        report.addProperty("elapsedTimeSeconds", seconds(value.elapsedTimeMs));
+        report.addProperty("unusedTimeLimitSeconds", seconds(Math.max(0L,
+                value.requestedTimeLimitMs - value.elapsedTimeMs)));
         report.addProperty("boardCountBefore", Math.max(0, value.boardCountBefore));
         report.addProperty("boardCountAfter", Math.max(0, value.boardCountAfter));
         report.addProperty("outerLoopIterations", nonNegative(value.outerLoopIterations));
         report.addProperty("noImprovementSweeps", Math.max(0, value.noImprovementSweeps));
         report.addProperty("candidateBoardAttempts", nonNegative(value.candidateBoardAttempts));
         report.addProperty("pairCandidatesGenerated", nonNegative(value.pairCandidatesGenerated));
-        report.addProperty("pairGenerationTimeMs", nonNegative(value.pairGenerationTimeMs));
+        report.addProperty("pairGenerationTimeSeconds", seconds(value.pairGenerationTimeMs));
         report.addProperty("pairRepackAttempts", nonNegative(value.pairRepackAttempts));
-        report.addProperty("pairRepackTimeMs", nonNegative(value.pairRepackTimeMs));
+        report.addProperty("pairRepackTimeSeconds", seconds(value.pairRepackTimeMs));
         report.addProperty("successfulPairRepackAttempts", nonNegative(value.successfulPairRepackAttempts));
-        report.addProperty("successfulPairRepackTimeMs",
-                nonNegative(value.successfulPairRepackTimeMs));
-        report.addProperty("longestPairRepackTimeMs", nonNegative(value.longestPairRepackTimeMs));
+        report.addProperty("successfulPairRepackTimeSeconds",
+                seconds(value.successfulPairRepackTimeMs));
+        report.addProperty("longestPairRepackTimeSeconds", seconds(value.longestPairRepackTimeMs));
         report.addProperty("sameBoardRebuildAttempts", nonNegative(value.sameBoardRebuildAttempts));
-        report.addProperty("sameBoardRebuildTimeMs", nonNegative(value.sameBoardRebuildTimeMs));
+        report.addProperty("sameBoardRebuildTimeSeconds", seconds(value.sameBoardRebuildTimeMs));
         report.addProperty("boardReductions", nonNegative(value.boardReductions));
         report.addProperty("neighborhoodExpansions", nonNegative(value.neighborhoodExpansions));
         report.addProperty("neighborhoodResets", nonNegative(value.neighborhoodResets));
         report.addProperty("maxReceiverCount", value.maxReceiverCount);
         report.addProperty("tripleCandidatesGenerated", nonNegative(value.tripleCandidatesGenerated));
         report.addProperty("tripleRepackAttempts", nonNegative(value.tripleRepackAttempts));
-        report.addProperty("tripleRepackTimeMs", nonNegative(value.tripleRepackTimeMs));
+        report.addProperty("tripleRepackTimeSeconds", seconds(value.tripleRepackTimeMs));
         report.addProperty("tripleBoardReductions", nonNegative(value.tripleBoardReductions));
         report.addProperty("committedPartialTransfers", nonNegative(value.committedPartialTransfers));
         report.addProperty("rejectedPartialTransfers", nonNegative(value.rejectedPartialTransfers));
@@ -177,7 +187,7 @@ public final class RunReportWriter {
             detail.addProperty("dffBound", calculation.dffBound());
             detail.addProperty("bmBound", calculation.bmBound());
             detail.addProperty("ccm1Bound", calculation.ccm1Bound());
-            detail.addProperty("calculationTimeMs", bound.elapsedNanos() / 1_000_000.0);
+            detail.addProperty("calculationTimeSeconds", bound.elapsedNanos() / 1_000_000_000.0);
             detail.addProperty("initialBoardCount", value.boardCountBefore);
             detail.addProperty("finalBoardCount", value.boardCountAfter);
             detail.addProperty("boardGap", value.boardCountAfter - bound.lowerBound());
@@ -283,6 +293,11 @@ public final class RunReportWriter {
 
     private static int boardStateCount(ExecutionResult result) {
         return result.boardStates == null ? 0 : result.boardStates.size();
+    }
+
+    /** 内部毫秒仅在输出边界换算为秒，计数类字段保持整数。 */
+    private static double seconds(long timeMs) {
+        return Math.max(0L, timeMs) / 1000.0;
     }
 
     private static long nonNegative(long value) {

@@ -189,12 +189,12 @@ public class BatchBlockStitcher {
         Path outputFile = outputDirectory.resolve(replaceExtension(inputFile.getFileName().toString(), ".txt"));
         writeBlocks(outputFile, blocks);
         System.out.printf(Locale.ROOT,
-                "%s -> %s, policy=%s, blocks=%d, solveTime=%.3f ms%n",
+                "%s -> %s, policy=%s, blocks=%d, solveTime=%.3f s%n",
                 inputFile.getFileName(),
                 outputFile,
                 selectedPolicy.id(),
                 blocks.size(),
-                nanosToMillis(solveElapsedNanos));
+                solveElapsedNanos / 1_000_000_000.0);
         return outputFile;
     }
 
@@ -1964,7 +1964,7 @@ public class BatchBlockStitcher {
     }
 
     private static double nanosToMillis(long nanos) {
-        // 求解耗时使用毫秒展示，保留 3 位小数便于比较不同案例的第一阶段搜索成本。
+        // 内部兼容 Agent 毫秒接口；控制台展示统一使用秒。
         return nanos / 1_000_000.0;
     }
 

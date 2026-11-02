@@ -77,10 +77,10 @@ class PackingConvergenceRecorderTest {
         assertEquals(3.24, value(rows.get(0), "equivalent_board_count"), 1e-12);
         assertEquals(96.0 / 324.0, value(rows.get(0), "overall_utilization"), 1e-12);
         assertEquals(Math.pow(96.0 / 324.0, 2), value(rows.get(0), "score_u_squared"), 1e-12);
-        assertEquals(1000.0, value(rows.get(1), "elapsed_ms"));
+        assertEquals(1.0, value(rows.get(1), "elapsed_s"));
         assertEquals("5", rows.get(1).get("attempt_count"));
         Map<String, String> end = rows.get(rows.size() - 1);
-        assertEquals(2500.0, value(end, "elapsed_ms"));
+        assertEquals(2.5, value(end, "elapsed_s"));
         assertEquals(Math.pow(96.0 / 324.0, 2), value(end, "score_u_squared"), 1e-12);
         assertTrue(value(end, "best_score_u_squared") > value(end, "score_u_squared"));
         assertEquals("time_limit_reached", end.get("stop_reason"));

@@ -38,27 +38,20 @@ public class ExecutionResult {
     public RepackStatistics ordinaryRepackStatistics = RepackStatistics.notRun("not_recorded");
     /** 当前独立阶段最近一次全局重排的原始监控数据，供协调器合并到最终结果。 */
     public RepackStatistics repackStatistics = RepackStatistics.notRun("not_called");
-    /**
-     * 优先件与普通件全局重排优化的累计耗时，单位为毫秒。
-     *
-     * <p>该值不包含初始 Beam 排样和普通件插入，并受
-     * {@code packing.totalSolveTimeMs} 限制。保留原字段名，以兼容已有的
-     * 统一结果汇总逻辑。</p>
-     */
+    /** 两个优化阶段的实际累计毫秒数，仅用于统计，不再是独立预算。 */
     public long totalSolveTimeMs;
-    /**
-     * 优先件与普通件新板初始排样的累计耗时，单位为毫秒。
-     *
-     * <p>初始排样必须产生完整解，因此不受全局重排优化预算限制。</p>
-     */
+    /** 两个初始排样阶段的实际累计毫秒数，受全局截止时间约束。 */
     public long initialPackingTimeMs;
-    /**
-     * 优先件排样开始至整个排样结束的总墙钟耗时，单位为毫秒。
-     *
-     * <p>该值包含普通件插入 Sp 的全部耗时，用于评价一次案例求解实际花费的时间，
-     * 因此允许大于 {@link #totalSolveTimeMs}。</p>
-     */
+    /** 下界与完整排样流程的实际墙钟毫秒数，不含 NFP 和结果写盘。 */
     public long totalPackingTimeMs;
+    /** 全局排样预算、优先阶段软配额及终止状态；内部保留毫秒，输出统一换算秒。 */
+    public long packingTimeLimitMs;
+    public long priorityStageBudgetMs;
+    public boolean timedOut;
+    public String timeoutStage = "";
+    public boolean complete = true;
+    /** NFP 独立阶段耗时，不扣减全局排样预算。 */
+    public long nfpTimeMs;
     /** 原有基于近似矩形面积计算的平均利用率，单位为百分比。 */
     public double avgUtilization;
     /** 每张最终使用容器的真实工件面积利用率 U，按 solutions 顺序保存，取值为 [0, 1]。 */

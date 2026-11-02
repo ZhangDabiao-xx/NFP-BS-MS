@@ -19,9 +19,9 @@ import java.util.List;
  */
 public final class PackingPipeline {
     /** NFP 拼接结果目录名称。 */
-    private static final String NFP_RESULT_DIRECTORY_NAME = "BA06_NFP";
+    private static final String NFP_RESULT_DIRECTORY_NAME = "test1_300s";
     /** 矩形排样结果目录名称。 */
-    private static final String PACKING_RESULT_DIRECTORY_NAME = "BA06_Packing";
+    private static final String PACKING_RESULT_DIRECTORY_NAME = "test1_300s";
     /** NFP 到排样的中间文件目录名称。 */
     private static final String BRIDGE_DIRECTORY_NAME = "material";
 
@@ -71,7 +71,11 @@ public final class PackingPipeline {
         }
 
         for (Path caseJsonFile : caseJsonFiles) {
+            // NFP 独立计时（含该阶段读写）；不占用矩形排样的全局截止时间。
+            long nfpStarted = System.nanoTime();
             Path nfpResultFile = BatchBlockStitcher.stitchCase(caseJsonFile, nfpResultDirectory);
+            long nfpTimeMs = Math.max(0L, (System.nanoTime() - nfpStarted) / 1_000_000L);
+            System.out.printf(java.util.Locale.ROOT, "NFP stitching stage time: %.3fs%n", nfpTimeMs / 1000.0);
             if (nfpResultFile == null || !Files.isRegularFile(nfpResultFile)) {
                 throw new IOException("NFP 拼接结果不存在: " + nfpResultFile);
             }
@@ -83,8 +87,8 @@ public final class PackingPipeline {
                         nfpResultFile,
                         caseJsonFile,
                         packingResultDirectory.resolve(BRIDGE_DIRECTORY_NAME),
-                        packingResultDirectory);
-                System.out.println("案例完成: " + caseJsonFile.getFileName() + " -> " + casePackingDirectory);
+                        packingResultDirectory, nfpTimeMs);
+                System.out.println("案例处理结束: " + caseJsonFile.getFileName() + " -> " + casePackingDirectory);
             }
         }
     }

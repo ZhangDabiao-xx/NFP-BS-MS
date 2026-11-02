@@ -11,6 +11,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.function.LongUnaryOperator;
+import java.util.function.BooleanSupplier;
 
 /** Fixed-orientation CCM bounds and an orientation-safe extension of the DFF area bound. */
 public final class CCM_LowerBound_Solver {
@@ -29,14 +30,22 @@ public final class CCM_LowerBound_Solver {
     }
 
     static int dffBound(LowerBoundInput input) {
+        return dffBound(input, () -> false);
+    }
+
+    /** 每对变换计算前检查共享时限；停止时保留已证明的下界。 */
+    static int dffBound(LowerBoundInput input, BooleanSupplier expired) {
         if (input.items().length == 0) {
             return 0;
         }
-        List<AxisScale> widths = scales(input.width(), input.items(), true);
-        List<AxisScale> heights = scales(input.height(), input.items(), false);
+        List<AxisScale> widths = scales(input.width(), input.items(), true, expired);
+        List<AxisScale> heights = scales(input.height(), input.items(), false, expired);
         int bound = 0;
         for (AxisScale x : widths) {
             for (AxisScale y : heights) {
+                if (expired.getAsBoolean()) {
+                    return bound;
+                }
                 bound = Math.max(bound, transformedAreaBound(x, y));
             }
         }
@@ -45,7 +54,8 @@ public final class CCM_LowerBound_Solver {
 
     private record AxisScale(long capacity, long[] original, long[] rotated) { }
 
-    private static List<AxisScale> scales(int capacity, Item[] items, boolean widthAxis) {
+    private static List<AxisScale> scales(int capacity, Item[] items, boolean widthAxis,
+                                         BooleanSupplier expired) {
         long[] original = new long[items.length];
         long[] rotated = new long[items.length];
         List<Long> domain = new ArrayList<>();
@@ -64,6 +74,9 @@ public final class CCM_LowerBound_Solver {
         addScale(result, seen, capacity, original, rotated, x -> x);
         for (long k : CommonUtil.parameters(capacity, CommonUtil.parameterLimit(items.length))) {
             for (int type = 0; type < 3; type++) {
+                if (expired.getAsBoolean()) {
+                    return result;
+                }
                 addScale(result, seen, capacity, original, rotated, DffUtil.function(type, k, capacity, sizes));
             }
         }

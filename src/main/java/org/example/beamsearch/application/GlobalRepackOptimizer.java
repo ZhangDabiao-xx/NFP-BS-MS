@@ -66,6 +66,16 @@ public final class GlobalRepackOptimizer {
                                             long timeLimitMs,
                                             int lowerBound,
                                             String progressStage) {
+        long now = PackingDeadline.nowMillis();
+        long duration = Math.max(0L, timeLimitMs);
+        long deadline = duration >= Long.MAX_VALUE - now ? Long.MAX_VALUE : now + duration;
+        return optimizeUntil(instance, result, deadline, lowerBound, progressStage);
+    }
+
+    /** 绝对截止时间覆盖规范化、重排和阶段整理，不因进入子方法重新分配预算。 */
+    public static ExecutionResult optimizeUntil(Instance instance, ExecutionResult result,
+                                                long deadlineMillis, int lowerBound, String progressStage) {
+        long timeLimitMs = Math.max(0L, deadlineMillis - PackingDeadline.nowMillis());
         if (lowerBound < 0) {
             throw new IllegalArgumentException("Lower bound must be nonnegative.");
         }
@@ -91,14 +101,14 @@ public final class GlobalRepackOptimizer {
         if (lowerBound > 0 && boardCountBefore == lowerBound) {
             statistics.stopReason = "lower_bound_reached_before_optimization";
             System.out.println("Packing lower bound reached before optimization: " + lowerBound + " boards.");
-        } else if (boardCountBefore >= 2 && timeLimitMs > 0) {
+        } else if (boardCountBefore >= 2 && PackingDeadline.nowMillis() < deadlineMillis) {
             Comparator<Space> comparator = SpaceComparator.getSpaceComparator(instance, 1);
             SpaceManager spaceManager = new SpaceManager(comparator);
             BeamSearch beamSearch = new BeamSearch(spaceManager, instance);
 
             // ImproveByRepack() 接收秒数。这里严格使用调度器传入的预算，
-            // 不能再人为增加最小时间，否则会突破 600 秒全局限制。
-            double repackTimeSeconds = timeLimitMs / 1000.0;
+            // 不能再人为增加最小时间，否则会突破全局截止时间。
+            double repackTimeSeconds = Math.max(0L, deadlineMillis - PackingDeadline.nowMillis()) / 1000.0;
             System.out.println("Start global repack optimization for "
                     + boardCountBefore + " boards, time=" + repackTimeSeconds + "s.");
 
@@ -108,7 +118,8 @@ public final class GlobalRepackOptimizer {
                     repackTimeSeconds,
                     new Random(1L),
                     lowerBound,
-                    progress);
+                    progress,
+                    deadlineMillis);
             if (optimized != null) {
                 result = optimized;
             }

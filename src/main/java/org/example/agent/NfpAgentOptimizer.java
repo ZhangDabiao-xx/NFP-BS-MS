@@ -70,7 +70,7 @@ final class NfpAgentOptimizer {
         JsonObject summary = new JsonObject(); summary.addProperty("experimentKey", fingerprint);
         summary.addProperty("baselinePlan", baselinePlan.toAbsolutePath().toString());
         summary.add("baselineFinal", baselineFinal.quality().deepCopy());
-        summary.addProperty("budgetScope", "optimization budgets exclude initial packing; cooperative wall deadline starts after full baseline");
+        summary.addProperty("budgetScope", "packing budgets include initial packing, insertion and repacking; NFP is reported separately");
         summary.addProperty("qualityRule", "min Sp, So, physical boardCount, equivalentContainerCount, then max Uagv; same-budget comparisons only");
         summary.addProperty("championPlan", baselinePlan.toAbsolutePath().toString());
         summary.addProperty("championPacking", baselineFinal.directory().toAbsolutePath().toString());
@@ -81,7 +81,10 @@ final class NfpAgentOptimizer {
         int sequence = 0;
         long agentStarted = System.nanoTime();
         // 为最终等预算验证预留初始排样估时。不杀排样线程，避免污染求解器全局状态。
-        long initialReserve = baselineFinal.quality().getAsJsonObject("timingMs").get("initialPacking").getAsLong() + 1_000;
+        JsonObject baselineTimingSeconds = baselineFinal.quality().getAsJsonObject("timingSeconds");
+        long initialReserve = (baselineTimingSeconds == null
+                ? baselineFinal.quality().getAsJsonObject("timingMs").get("initialPacking").getAsLong()
+                : Math.round(baselineTimingSeconds.get("initialPacking").getAsDouble() * 1000.0)) + 1_000;
         long finalReserve = settings.finalMs + initialReserve;
         try (NfpSearchSession session = new NfpSearchSession(plate[0], plate[1], settings.wallMs)) {
             Measurement baselineQuick = null;

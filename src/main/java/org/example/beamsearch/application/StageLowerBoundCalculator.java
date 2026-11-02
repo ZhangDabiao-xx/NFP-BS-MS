@@ -74,7 +74,7 @@ final class StageLowerBoundCalculator {
         System.out.println("[Stage lower bound] scope=" + scope + ", lowerBound=" + bound.lowerBound()
                 + ", items=" + bound.itemCount() + ", rotatable=" + bound.rotatableItemCount()
                 + ", fixed=" + bound.fixedItemCount() + ", rotationPolicy=per_item"
-                + ", calculationTimeMs=" + bound.elapsedNanos() / 1_000_000.0);
+                + ", calculationTimeSeconds=" + bound.elapsedNanos() / 1_000_000_000.0);
         return bound;
     }
 }

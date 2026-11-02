@@ -293,6 +293,10 @@ final class DeterministicCodeVerifier {
     }
 
     private long timingValue(JsonObject report, String name) {
+        JsonObject seconds = report.getAsJsonObject("timingSeconds");
+        if (seconds != null && seconds.has(name)) {
+            return Math.max(0L, Math.round(seconds.get(name).getAsDouble() * 1000.0));
+        }
         JsonObject timing = report.getAsJsonObject("timingMs");
         return timing != null && timing.has(name) ? Math.max(0L, timing.get(name).getAsLong()) : 0L;
     }

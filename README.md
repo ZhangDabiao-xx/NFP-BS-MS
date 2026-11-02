@@ -28,7 +28,17 @@ mvn exec:java '-Dexec.args="data/inputData2/Cabinet1.json"'
 mvn exec:java '-Dexec.args="data/inputData2/Cabinet1.json data/custom-nfp data/custom-packing"'
 ```
 
-输入可以是一个 JSON 案例或案例目录。传入三个参数时，第二、第三个参数分别是 NFP 与排样输出目录；桥接文件写入 `<packingOutputDirectory>/material/<案例名>/`。只传输入时，结果仍自动写入输入目录同级的 `BA06_NFP` 和 `BA06_Packing`。
+输入可以是一个 JSON 案例或案例目录。传入三个参数时，第二、第三个参数分别是 NFP 与排样输出目录；桥接文件写入 `<packingOutputDirectory>/material/<案例名>/`。无参数或只传输入时，结果使用混排入口顶部的 `NFP_OUTPUT_DIRECTORY` 和 `PACKING_OUTPUT_DIRECTORY`，默认分别为 `data/irrectangle/test1_300s/NFP` 与 `data/irrectangle/test1_300s/Packing`；三个参数仍可覆盖输入、NFP 输出和排样输出。入口启动时打印实际绝对路径。
+
+## 公平比较的全局排样计时
+
+手动修改 `PackingRuntimeConfig.GLOBAL_PACKING_TIME_SECONDS`（默认 300 秒）。纯矩形与混合排样共用一个单调时钟截止时间，覆盖下界计算、优先初排/优化、普通件插入、普通件初排/优化。NFP 阶段单独计时，不占该排样预算。
+
+优先阶段软配额为 `T × 拼接后优先块数量 / 拼接后总块数量`，数量按实际副本数计算，不按类型数或原始多边形数计算。优先初排同时受全局时限和单板束搜索最多 1 秒约束；优先优化使用配额减去初排实际耗时后的非负剩余时间。插入和普通件两个阶段使用全局剩余时间，没有独立配额；没有普通件时跳过插入。优先和普通初排均保留单板 1 秒束搜索上限（`PackingRuntimeConfig.INITIAL_BOARD_TIME_SECONDS`）；单板到时继续后续板，全局到时停止整个案例。无进展时的原有贪心兜底仍受全局时限约束。
+
+各阶段到达全局时间后停止后续搜索；完整解可能来不及产生。`total.txt`、控制台和 `run-report.json` 区分 `TIMEOUT`、是否已有完整解、超时阶段及未排数量。部分布局只供诊断，不是完整可行解，不能用更少的板数参与排名。已有完整解而优化到时的案例会同时记录 `TIMEOUT` 和 `complete=true`。
+
+所有新输出时间均为秒：`total.txt` 和控制台列出 NFP、五个排样子阶段、初排/优化累计、总排样时间、NFP 加排样合计与全局设置值。报告版本 1.3 使用 `timingSeconds`，监控时间字段使用 `...Seconds`；旧结果不改写，读取程序需要按版本识别。结果整理及写盘允许在停止搜索后完成；`Running time` 另含运行器输入输出开销，不属于搜索预算。
 
 ## 混合排样收敛统计
 
@@ -36,19 +46,19 @@ mvn exec:java '-Dexec.args="data/inputData2/Cabinet1.json data/custom-nfp data/c
 
 - `ENABLE_CONVERGENCE_STATISTICS`：默认 `false`，只有设为 `true` 才采集和写出统计文件；
 - `CONVERGENCE_SAMPLE_INTERVAL_MS`：默认 `1000` 毫秒，在局部尝试结束后按实际时间采样；
-- `CONVERGENCE_OUTPUT_DIRECTORY`：默认 `data/packingConvergence`，可修改为其他目录。
+- `CONVERGENCE_OUTPUT_DIRECTORY`：默认 `data/irrectangle/packingConvergence1`，可修改为其他目录。
 
 启用后，每个案例输出 `<统计目录>/<案例名>/priority_optimization.csv` 和
 `ordinary_optimization.csv`。两阶段分别从零计时，不包含 NFP、初始排样和普通件插入。
 除常规采样外，初始点、历史最高评分刷新、成功减板和最终点始终保留，因此行间隔不一定相等。
 没有对应优化阶段时，该 CSV 写入 `skipped` 行，评分留空。纯矩形入口及原有无配置调用不启用此功能。
 
-绘图使用 `elapsed_ms` 作横坐标，`score_u_squared`（当前评分）或
+新 CSV 绘图使用秒列 `elapsed_s` 作横坐标（历史 `elapsed_ms` 不改写），`score_u_squared`（当前评分）或
 `best_score_u_squared`（历史最好评分）作纵坐标。历史最好评分适合画阶梯图；当前评分为稀疏采样值，不能视为全部提交的精确轨迹。评分为整体矩形利用率的平方：
 `U = S / ((Nb - 1 + min(Uj)) * W * H)`，`score = U * U`。
 面积统一采用传入优化阶段的矩形面积（NFP 拼接块的外接矩形），单位为平方毫米；
 分子 `S` 为该阶段固定的全部输入矩形面积，各板 `Uj` 同样使用矩形占用面积，最低利用率板作为计算上的末板。
-CSV 总面积列名为 `total_rectangle_area`；时间与评分列名保持不变，现有按评分列绘图的程序可继续读取。
+CSV 总面积列名为 `total_rectangle_area`；评分列保持不变，时间列改为秒单位的 `elapsed_s`，绘图读取器须识别新列名。
 最终排样报告中的真实多边形利用率统计保持不变，因此其数值不必与收敛 CSV 相同。
 旧 CSV 仍为原面积口径，不能通过改列名转换；需要重新求解才能生成矩形口径的收敛数据。
 搜索中仅缓存数值，整个案例结束后统一写盘；采样步长很小时会增加统计开销。

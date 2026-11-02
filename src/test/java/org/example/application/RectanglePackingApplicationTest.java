@@ -44,7 +44,7 @@ class RectanglePackingApplicationTest {
 
         String log = Files.readString(caseOutput.resolve("optimized.log"));
         assertTrue(log.contains("Initial-packing policy"));
-        assertTrue(log.contains("per-board search budget=1000ms"));
+        assertTrue(log.contains("shared global deadline; per-board search budget=1.000s"));
         JsonObject report = readReport(caseOutput);
         assertEquals(1, report.getAsJsonObject("rectangleLowerBound").get("lowerBound").getAsInt());
         assertTrue(report.getAsJsonObject("rectangleLowerBound").get("allowRotation").getAsBoolean());

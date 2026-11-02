@@ -107,6 +107,12 @@ public class NFPToBeamSearchBridge {
                                 Path caseJsonFile,
                                 Path bridgeRootDirectory,
                                 Path packingResultRootDirectory) throws IOException {
+        return packCase(nfpResultFile, caseJsonFile, bridgeRootDirectory, packingResultRootDirectory, 0L);
+    }
+
+    /** 传递当前案例真实 NFP 耗时，避免从历史文件名或旧日志推测。 */
+    public static Path packCase(Path nfpResultFile, Path caseJsonFile, Path bridgeRootDirectory,
+                                Path packingResultRootDirectory, long nfpTimeMs) throws IOException {
         if (nfpResultFile == null || !Files.isRegularFile(nfpResultFile)) {
             throw new IOException("NFP 拼接结果不存在: " + nfpResultFile);
         }
@@ -155,11 +161,12 @@ public class NFPToBeamSearchBridge {
         String[] summary = LoadingTestRun.runWithImprove(
                 materialPath.toString(),
                 workpiecePath.toString(),
-                caseResultDir.toString());
+                caseResultDir.toString(), nfpTimeMs);
 
         long elapsed = System.currentTimeMillis() - start;
-        System.out.printf("  完成 (%.1fs)%n", elapsed / 1000.0);
+        System.out.printf("  排样结束 (%.3fs)%n", elapsed / 1000.0);
         if (summary != null) {
+            System.out.println("  排样状态: " + summary[8] + ", 完整解: " + summary[9]);
             System.out.printf("  结果: 工件数量 %s, 容器使用数量 %s, 容器数量 N %s, 平均利用率 Uagv %s, Sp %s, So %s, 耗时 %s%n",
                     summary[1], summary[2], summary[3], summary[4], summary[5], summary[6], summary[7]);
         }

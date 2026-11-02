@@ -4,6 +4,7 @@ import org.example.beamsearch.lb.entity.Item;
 import org.example.beamsearch.lb.util.CommonUtil;
 
 import java.math.BigInteger;
+import java.util.function.BooleanSupplier;
 
 /** Standalone rectangle lower bounds. No dependency on the packing or Agent workflow. */
 public final class RectangleLowerBoundSolver {
@@ -20,18 +21,24 @@ public final class RectangleLowerBoundSolver {
     /** CCM_1 is optional because its additional parameter loops can be expensive. */
     public static Result solveDetailed(int width, int height, Item[] items, boolean allowRotation,
                                        boolean includeCcm1) {
+        return solveDetailed(width, height, items, allowRotation, includeCcm1, () -> false);
+    }
+
+    /** 限时排样可传入取消条件；提前结束仍只返回已经完整计算出的合法下界。 */
+    public static Result solveDetailed(int width, int height, Item[] items, boolean allowRotation,
+                                       boolean includeCcm1, BooleanSupplier expired) {
         long start = System.nanoTime();
         LowerBoundInput input = LowerBoundInput.prepare(width, height, items, allowRotation);
         int area = areaBound(input);
-        int dff = CCM_LowerBound_Solver.dffBound(input);
+        int dff = expired.getAsBoolean() ? 0 : CCM_LowerBound_Solver.dffBound(input, expired);
         Integer bm = null;
         Integer ccm1 = null;
         int bound = Math.max(area, dff);
         // Never evaluate fixed-orientation partitions when an item still has two orientations.
-        if (!input.hasRotation()) {
-            bm = BM_LowerBound_Solver.fixedBound(input);
+        if (!input.hasRotation() && !expired.getAsBoolean()) {
+            bm = BM_LowerBound_Solver.fixedBound(input, expired);
             bound = Math.max(bound, bm);
-            if (includeCcm1) {
+            if (includeCcm1 && !expired.getAsBoolean()) {
                 ccm1 = CCM_LowerBound_Solver.partitionBound(input);
                 bound = Math.max(bound, ccm1);
             }

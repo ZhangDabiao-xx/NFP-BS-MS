@@ -78,7 +78,7 @@ class PriorityFirstPackerCompletenessTest {
                 ""));
 
         String previousBudget = System.getProperty(PackingRuntimeConfig.AGENT_EXPERIMENT_BUDGET_PROPERTY);
-        System.setProperty(PackingRuntimeConfig.AGENT_EXPERIMENT_BUDGET_PROPERTY, "1");
+        System.setProperty(PackingRuntimeConfig.AGENT_EXPERIMENT_BUDGET_PROPERTY, "3000");
         try {
             LoadingTestRun.runWithImprove(material.toString(), workpieces.toString(), output.toString());
         } finally {
@@ -96,7 +96,7 @@ class PriorityFirstPackerCompletenessTest {
 
         String log = Files.readString(output.resolve("optimized.log"));
         assertTrue(log.contains("Initial-packing policy"));
-        assertTrue(log.contains("Ordinary insertion budget=" + PackingRuntimeConfig.ordinaryInsertionTimeMs() + "ms."));
+        assertTrue(log.contains("Stage: ordinary_insertion"));
         assertFalse(log.contains("Rectangle case lower bound="));
         assertFalse(JsonParser.parseString(Files.readString(output.resolve("llm/run-report.json")))
                 .getAsJsonObject().has("rectangleLowerBound"));

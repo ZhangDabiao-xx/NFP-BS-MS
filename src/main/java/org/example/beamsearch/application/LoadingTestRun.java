@@ -25,6 +25,12 @@ public class LoadingTestRun {
         return runPacking(materialInPath, workPieceInPath, outPath);
     }
 
+    /** 混合入口传入已测得的 NFP 时间；纯矩形及旧调用默认记为零。 */
+    public static String[] runWithImprove(String materialInPath, String workPieceInPath,
+                                           String outPath, long nfpTimeMs) throws IOException {
+        return runPacking(materialInPath, workPieceInPath, outPath, null, nfpTimeMs);
+    }
+
     /**
      * 保留 CLASSData 矩形入口的兼容方法。
      *
@@ -54,8 +60,14 @@ public class LoadingTestRun {
                                        String workPieceInPath,
                                        String outPath,
                                        Boolean rectangleRotation) throws IOException {
+        return runPacking(materialInPath, workPieceInPath, outPath, rectangleRotation, 0L);
+    }
+
+    /** 输入读取后启动完整排样时钟；下界、所有搜索阶段均共用该时钟。 */
+    private static String[] runPacking(String materialInPath, String workPieceInPath, String outPath,
+                                       Boolean rectangleRotation, long nfpTimeMs) throws IOException {
         long startTime = System.currentTimeMillis();
-        // 每次调用独立读取 Agent 分档预算；未设置实验覆盖值时仍使用 baseline 的 600 秒。
+        // 每次调用独立读取总预算，旧 Agent 覆盖入口保留但不主动启用。
         long totalSolveTimeMs = PackingRuntimeConfig.totalSolveTimeMs();
 
         ProblemLoader problemLoader = new ProblemLoader(workPieceInPath);
@@ -82,7 +94,8 @@ public class LoadingTestRun {
                     workPieceInPath,
                     startTime,
                     oldout,
-                    rectangleRotation);
+                    rectangleRotation,
+                    nfpTimeMs);
         } finally {
             // 分档实验会在同一 JVM 连续排样。正常/异常退出都关闭日志，避免 Windows 文件锁泄漏；
             // 此处只管理输出资源，不修改 baseline 的排序、预算或求解算法。
@@ -94,22 +107,24 @@ public class LoadingTestRun {
     /** 保留原求解及结果写出顺序，日志生命周期由外层统一管理。 */
     private static String[] writePackingResult(ArrayList<Instance> instances, long totalSolveTimeMs,
                                                Path oPath, String workPieceInPath, long startTime,
-                                               PrintStream oldout, Boolean rectangleRotation) throws IOException {
+                                               PrintStream oldout, Boolean rectangleRotation, long nfpTimeMs) throws IOException {
         int numOfWorkpiece = 0;
         for (Instance instance : instances) {
             numOfWorkpiece = numOfWorkpiece + instance.totalBoxCount;
         }
         System.out.println("total number of nestable workpieces：" + numOfWorkpiece);
 
-        // 先求解优先件，再把优先件板材的剩余空间交给普通件。
-        // 600 秒由 PriorityFirstPacker 在优先件和普通件全局重排阶段之间统一分配；
-        // 初始排样和普通件插入 Sp 独立计时，不扣减该预算。
-        System.out.println("Start priority-first combined packing.");
-        RectangleLowerBoundSolver.Result caseLowerBound = rectangleRotation == null ? null
-                : calculateRectangleLowerBound(instances, workPieceInPath, rectangleRotation);
-        ExecutionResult exeResult = caseLowerBound == null
-                ? PriorityFirstPacker.solveWithTotalTime(instances, totalSolveTimeMs)
-                : PriorityFirstPacker.solveRectangleWithTotalTime(instances, totalSolveTimeMs, caseLowerBound);
+        System.out.println("Start priority-first combined packing with a shared global deadline.");
+        ExecutionResult exeResult;
+        // 纯矩形下界也占用同一预算，不能在截止时间外免费计算。
+        try (PackingDeadline ignored = PackingDeadline.openIfAbsent(totalSolveTimeMs)) {
+            RectangleLowerBoundSolver.Result caseLowerBound = rectangleRotation == null ? null
+                    : calculateRectangleLowerBound(instances, workPieceInPath, rectangleRotation);
+            exeResult = caseLowerBound == null
+                    ? PriorityFirstPacker.solveWithTotalTime(instances, totalSolveTimeMs)
+                    : PriorityFirstPacker.solveRectangleWithTotalTime(instances, totalSolveTimeMs, caseLowerBound);
+        }
+        exeResult.nfpTimeMs = Math.max(0L, nfpTimeMs);
         // 保留原近似矩形利用率，同时额外计算真实多边形面积口径的 U、N、Uagv。
         exeResult.setAvgUtilization();
         exeResult.setActualUtilizationMetrics();
@@ -208,6 +223,12 @@ public class LoadingTestRun {
         pwTotal = new PrintWriter(new BufferedWriter(new OutputStreamWriter(new FileOutputStream(pwtotalPath), StandardCharsets.UTF_8)));
         pwTotal.println(workPieceInPath);
         pwTotal.println("Total number of nestable workpieces in this batch: " + numOfWorkpiece);
+        pwTotal.println("Packing status: " + (exeResult.timedOut ? "TIMEOUT" : "COMPLETED"));
+        pwTotal.println("Complete feasible packing: " + exeResult.complete);
+        pwTotal.println("Timeout stage: " + (exeResult.timeoutStage.isEmpty() ? "none" : exeResult.timeoutStage));
+        pwTotal.println("Placed workpieces: " + workpieceNum);
+        pwTotal.println("Unplaced workpieces: " + (numOfWorkpiece - workpieceNum));
+        pwTotal.println("Board counts describe: " + (exeResult.complete ? "complete solution" : "partial layout only"));
         pwTotal.println("Number of sheets used in this batch: " + containerCount);
         pwTotal.println("Equivalent container count (N): " + formatDecimal(exeResult.equivalentContainerCount));
         pwTotal.println("Priority containers (Sp): " + exeResult.priorityBoardCount);
@@ -224,8 +245,8 @@ public class LoadingTestRun {
             pwTotal.println("Rectangle allow rotation: " + exeResult.rectangleLowerBound.allowRotation());
             pwTotal.println("Lower-bound calculation time: "
                     + formatSeconds(exeResult.rectangleLowerBound.elapsedNanos() / 1_000_000L) + "s");
-            pwTotal.println("Board gap to lower bound: "
-                    + (containerCount - exeResult.rectangleLowerBound.lowerBound()));
+            pwTotal.println("Board gap to lower bound: " + (exeResult.complete
+                    ? Integer.toString(containerCount - exeResult.rectangleLowerBound.lowerBound()) : "NA (incomplete)"));
             pwTotal.println("Optimization stop reason: " + exeResult.priorityRepackStatistics.stopReason);
         }
         pwTotal.println("Running time: " + ((System.currentTimeMillis() - startTime) / 1000d) + "s");
@@ -244,26 +265,22 @@ public class LoadingTestRun {
                 workpieceNum);
         System.setOut(oldout);
 
-        System.out.printf(Locale.ROOT,
-                "结果: 工件数量 %d, 容器使用数量 %d, 容器数量 N %s, 平均利用率 Uagv %s%%, Sp %d, So %d, 初始排样耗时 %ss, 全局优化耗时 %ss, 插入耗时 %ss, 总排样耗时 %ss%n",
-                numOfWorkpiece,
-                containerCount,
-                formatDecimal(exeResult.equivalentContainerCount),
-                formatPercent(exeResult.actualAverageUtilization),
-                exeResult.priorityBoardCount,
-                exeResult.ordinaryBoardCount,
-                formatSeconds(exeResult.initialPackingTimeMs),
-                formatSeconds(exeResult.totalSolveTimeMs),
-                formatSeconds(exeResult.ordinaryInsertionTimeMs),
-                formatSeconds(exeResult.totalPackingTimeMs));
+        System.out.println("结果: " + (exeResult.timedOut ? "超时 TIMEOUT" : "完成 COMPLETED")
+                + ", 已排=" + workpieceNum + "/" + numOfWorkpiece
+                + ", 完整解=" + exeResult.complete + ", 超时阶段=" + exeResult.timeoutStage);
+        // 控制台与 total.txt 使用完全相同的时间字段和秒单位。
+        writeSolveTiming(new PrintWriter(System.out, true), exeResult);
         System.out.println("运行报告: " + runReportPath.toAbsolutePath());
         if (exeResult.rectangleLowerBound != null) {
             System.out.println("矩形案例下界: " + exeResult.rectangleLowerBound.lowerBound()
                     + ", 当前板数: " + containerCount
                     + ", 停止原因: " + exeResult.priorityRepackStatistics.stopReason);
         }
-        if (numOfWorkpiece == workpieceNum) {
+        if (exeResult.complete && !exeResult.timedOut) {
             System.out.println("The algorithm executed successfully and the optimization results have been output.");
+        } else if (exeResult.timedOut) {
+            System.out.println("Global packing time limit reached; search stopped. "
+                    + (exeResult.complete ? "A complete incumbent is available." : "Partial layout is not a feasible complete solution."));
         } else {
             System.out.println("The number of workpieces in the result does not match the input data!!!");
         }
@@ -271,7 +288,8 @@ public class LoadingTestRun {
                 formatDecimal(exeResult.equivalentContainerCount),
                 formatPercent(exeResult.actualAverageUtilization) + "%",
                 exeResult.priorityBoardCount + "", exeResult.ordinaryBoardCount + "",
-                formatSeconds(exeResult.totalPackingTimeMs) + "s"};
+                formatSeconds(exeResult.totalPackingTimeMs) + "s",
+                exeResult.timedOut ? "TIMEOUT" : "COMPLETED", Boolean.toString(exeResult.complete)};
     }
 
     /** 按原始案例计算一次，拒绝将被过滤或方向不一致的输入当成完整案例。 */
@@ -296,10 +314,11 @@ public class LoadingTestRun {
             }
         }
         RectangleLowerBoundSolver.Result bound = RectangleLowerBoundSolver.solveDetailed(
-                instance.length, instance.width, items, allowRotation, false);
+                instance.length, instance.width, items, allowRotation, false,
+                () -> PackingDeadline.current().expired("rectangle_lower_bound"));
         System.out.printf(Locale.ROOT,
-                "Rectangle case lower bound=%d, allow rotation=%s, items=%d, calculation=%.3fms.%n",
-                bound.lowerBound(), allowRotation, items.length, bound.elapsedNanos() / 1_000_000.0);
+                "Rectangle case lower bound=%d, allow rotation=%s, items=%d, calculation=%.3fs.%n",
+                bound.lowerBound(), allowRotation, items.length, bound.elapsedNanos() / 1_000_000_000.0);
         return bound;
     }
 
@@ -322,7 +341,10 @@ public class LoadingTestRun {
     private static void writeSolveTiming(PrintWriter writer, ExecutionResult result) {
         writer.println("Initial packing time: " + formatSeconds(result.initialPackingTimeMs) + "s");
         writer.println("Actual optimization time: " + formatSeconds(result.totalSolveTimeMs) + "s");
-        writer.println("Optimization time scope: global repacking only; initial packing and ordinary insertion excluded.");
+        writer.println("Packing budget scope: lower bound, initial packing, insertion and optimization; NFP excluded.");
+        writer.println("Global packing time limit: " + formatSeconds(result.packingTimeLimitMs) + "s");
+        writer.println("Priority solve-and-optimize allocation: " + formatSeconds(result.priorityStageBudgetMs) + "s");
+        writer.println("NFP stitching time: " + formatSeconds(result.nfpTimeMs) + "s");
         writer.println("Priority solve time: " + formatSeconds(result.prioritySolveTimeMs) + "s");
         writer.println("Priority optimize time: " + formatSeconds(result.priorityOptimizeTimeMs) + "s");
         writer.println("Ordinary insertion time: " + formatSeconds(result.ordinaryInsertionTimeMs) + "s");
@@ -330,6 +352,9 @@ public class LoadingTestRun {
         writer.println("Ordinary optimize time: " + formatSeconds(result.ordinaryOptimizeTimeMs) + "s");
         writer.println("Total packing time (including ordinary insertion): "
                 + formatSeconds(result.totalPackingTimeMs) + "s");
+        writer.println("Total algorithm time (NFP + packing): "
+                + formatSeconds(result.nfpTimeMs + result.totalPackingTimeMs) + "s");
+        writer.flush();
     }
 
     private static String formatSeconds(long timeMs) {

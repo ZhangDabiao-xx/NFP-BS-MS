@@ -6,6 +6,7 @@ import org.example.beamsearch.lb.util.CommonUtil;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 
 /** BM_3 for fixed orientations. Use RectangleLowerBoundSolver for a rotation-aware bound. */
 public final class BM_LowerBound_Solver {
@@ -35,6 +36,11 @@ public final class BM_LowerBound_Solver {
     }
 
     static int fixedBound(LowerBoundInput input) {
+        return fixedBound(input, () -> false);
+    }
+
+    /** 参数枚举也受案例时限约束；不会将半次计算的候选值当作下界。 */
+    static int fixedBound(LowerBoundInput input, BooleanSupplier expired) {
         Item[] items = input.items();
         if (items.length == 0) {
             return 0;
@@ -46,6 +52,9 @@ public final class BM_LowerBound_Solver {
         // p is a HEIGHT threshold; q is a WIDTH threshold.
         for (long p : CommonUtil.parameters(height, limit)) {
             for (long q : CommonUtil.parameters(width, limit)) {
+                if (expired.getAsBoolean()) {
+                    return bound;
+                }
                 List<Integer> widths = new ArrayList<>();
                 List<Integer> heights = new ArrayList<>();
                 for (Item item : items) {
