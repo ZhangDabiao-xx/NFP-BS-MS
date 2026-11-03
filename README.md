@@ -7,7 +7,9 @@
 ```text
 BaselinePackingApplication
   -> PackingPipeline
-     -> BatchBlockStitcher        # 不规则工件 NFP 拼接、矩形化
+     -> NfpStitchingRouter        # 按几何非矩形数量分流
+        -> BatchBlockStitcher    # 旧路线，保留原算法
+        -> LargeScaleNfpStitcher # 大规模有界 NFP 组块
      -> NFPToBeamSearchBridge     # 生成 material.csv / workpiece
      -> PriorityFirstPacker       # 优先件先排、普通件填充、全局重排
 
@@ -32,13 +34,61 @@ mvn exec:java '-Dexec.args="data/inputData2/Cabinet1.json data/custom-nfp data/c
 
 ## 公平比较的全局排样计时
 
-手动修改 `PackingRuntimeConfig.GLOBAL_PACKING_TIME_SECONDS`（默认 300 秒）。纯矩形与混合排样共用一个单调时钟截止时间，覆盖下界计算、优先初排/优化、普通件插入、普通件初排/优化。NFP 阶段单独计时，不占该排样预算。
+手动修改 `PackingRuntimeConfig.GLOBAL_PACKING_TIME_SECONDS`（默认 600 秒）。纯矩形与混合排样共用一个单调时钟截止时间，覆盖下界计算、优先初排/优化、普通件插入、普通件初排/优化。NFP 阶段单独计时，不占该排样预算。
 
 优先阶段软配额为 `T × 拼接后优先块数量 / 拼接后总块数量`，数量按实际副本数计算，不按类型数或原始多边形数计算。优先初排同时受全局时限和单板束搜索最多 1 秒约束；优先优化使用配额减去初排实际耗时后的非负剩余时间。插入和普通件两个阶段使用全局剩余时间，没有独立配额；没有普通件时跳过插入。优先和普通初排均保留单板 1 秒束搜索上限（`PackingRuntimeConfig.INITIAL_BOARD_TIME_SECONDS`）；单板到时继续后续板，全局到时停止整个案例。无进展时的原有贪心兜底仍受全局时限约束。
 
 各阶段到达全局时间后停止后续搜索；完整解可能来不及产生。`total.txt`、控制台和 `run-report.json` 区分 `TIMEOUT`、是否已有完整解、超时阶段及未排数量。部分布局只供诊断，不是完整可行解，不能用更少的板数参与排名。已有完整解而优化到时的案例会同时记录 `TIMEOUT` 和 `complete=true`。
 
 所有新输出时间均为秒：`total.txt` 和控制台列出 NFP、五个排样子阶段、初排/优化累计、总排样时间、NFP 加排样合计与全局设置值。报告版本 1.3 使用 `timingSeconds`，监控时间字段使用 `...Seconds`；旧结果不改写，读取程序需要按版本识别。结果整理及写盘允许在停止搜索后完成；`Running time` 另含运行器输入输出开销，不属于搜索预算。
+
+## 大规模不规则物品的独立 NFP 路线
+
+`NfpRoutingConfig` 集中配置路线和新路线资源限制。默认 `AUTO`，原始物品中**几何非矩形数量严格大于 95** 时采用新路线，未超过时调用原 `BatchBlockStitcher.stitchCase`。该统计不含规则矩形，也不是拼接后的块数。原十二个工业案例均未超过阈值；直接调用 `BatchBlockStitcher` 仍执行原算法，纯矩形入口不经过此分流，Agent 不会因分流启用。
+
+| 参数 | 默认值 | 含义 |
+| --- | ---: | --- |
+| `MODE` | `AUTO` | 可设 `LEGACY`、`LARGE_SCALE` 强制路线；也可用 JVM `-Dnfp.route=LEGACY` |
+| `IRREGULAR_THRESHOLD` | 95 | 严格大于此值启用新路线 |
+| `BEAM_WIDTH` | 4 | 每层保留的搜索节点数 |
+| `TOTAL_TIME_SECONDS` | 300 秒 | 新路线组块搜索预算，独立于排样预算 |
+| `ROOT_TIME_SECONDS` | 5 秒 | 每个根的搜索预算 |
+| `CACHE_ESTIMATED_BYTES` | 64 MiB | 新缓存的保守估算容量上限，同时最多 4096 条 |
+
+新路线逐根提交：根节点最多保留 `w²` 个子节点，其余父节点各保留 `w` 个，流式合并为下一层的最优 `w` 个。父节点不与子节点竞争下一层名额；另外保存合法的历史最佳组块，避免较差的末层覆盖较好的中间结果。只有提交组块后才从可用物品中移除其成员，其他分支不能提前占用物品。初步物品筛选分别保留根阶段 32 件、后续阶段 16 件；每对物品最多采样 512 个位置、保留 2 个合法放置；每块最多 20 件。这些参数可通过不可变 `Settings` 显式传入。
+
+此路线用候选截断换取时间和内存可控，不保证复现旧路线的组块或取得同等解质量。它复用原评分和精确几何检查，但不会构造所有旋转、位置和全部可用物品组合。缓存仅保存平移归一化的基础 NFP 轮廓，采用 LRU 淘汰，不引用搜索节点。完整 `Block` 只在有界候选集合中保留；它们仍包含几何副本，不能把缓存容量误认为整个 JVM 的堆占用上限。
+
+搜索到时后提交已经找到的合法最佳块，剩余物品保留为单件，继续后续排样。几何运算之间协作检查时间；当前一次不可中断几何运算、必要的覆盖验证和结果写出可能产生少量超时。输出前重新核对原始 ID 恰好出现一次、优先级一致、刚体变换、原允许方向、板材可容纳性、组内不重叠及连通性。验证失败直接报错，不把错误组块传入排样。
+
+矩形桥接器只能表达基准方向和额外 90 度。新路线输出前会整体旋转组块到原本允许的方向，并将方向集合收敛为 `[0]` 或 `[0,90]`；例如原 `[90,180]` 整体转 90 度后变为 `[0,90]`，原 `[0,270]` 整体转 270 度后变为 `[0,90]`。成员的相对角、平移向量和点集同步变换，不能只改方向标签。不可表达的额外方向可以舍弃，但绝不扩张原允许方向。旧路线不调用此适配，不修改既有桥接器行为。
+
+每个案例额外输出 `<案例名>.nfp-report.json`，记录 NFP 时间（秒）、20 毫秒采样的已用堆峰值、基础 NFP 调用次数、缓存命中/淘汰和峰值条目数、候选规模、停止原因和验证结果。`peakCacheEstimatedBytes` 是新缓存容量估算，不是实测 retained size；旧缓存未做字节估算，报告为 `null`。旧路线未运行新验证器时，`coverageAndGeometryValidated=false` 表示未验证，不表示验证失败。
+
+### 可复现的验证与比较
+
+算法单元测试与既有回归测试一起执行：`mvn test`。原十二案例的参考文件必须在修改前使用冻结的旧程序生成，保留原始文件、SHA-256 和输入哈希。之后使用以下脚本验证强制旧路线逐字节一致，不会重新生成或覆盖参考结果：
+
+```powershell
+python src/test/python/verify_nfp_legacy.py --java "D:/java/jdk17/bin/java.exe" `
+  --jar target/JsonShapeVisualizer-1.0-SNAPSHOT.jar `
+  --output data/verification/legacy-recheck
+```
+
+ALClass 对照使用独立 JVM、相同 2 GiB 堆、每 JVM 一个活动处理器及相同 Serial GC；默认两个不同案例并行，成对路线在同一案例内顺序运行、交替先后。以下实验参数仅影响实验 JVM，**不修改正式排样的 600 秒或初排单板 1 秒限制**：
+
+```powershell
+python src/test/python/benchmark_nfp.py --java "D:/java/jdk17/bin/java.exe" `
+  --jar target/JsonShapeVisualizer-1.0-SNAPSHOT.jar `
+  --output data/verification/alclass-new-comparison `
+  --nfp-seconds 60 --packing-seconds 600 --workers 2
+```
+
+脚本拒绝覆盖已有实验目录。`protocol.json` 保存预算、JVM 参数、程序及输入哈希；每案例每路线保存控制台、NFP 组块/指标、完整排样输出和 `measurement.json`；汇总为 `comparison.csv`。仅完整且通过排样校验的解填写 `(Np,Nb)`，其中 `Np` 为含优先件板数、`Nb` 为总板数。优化到时但已有完整解仍可填写目标值；初排或 NFP 未完成则留空。强制旧路线达到实验 NFP 预算时停止并标记超时，不接续部分组块；新路线可通过单件兜底形成完整组块。这是受限资源下的可解性比较，旧路线超时不能解释为新路线的解质量更优。
+
+全部案例结束后，可运行 `python src/test/python/summarize_nfp_benchmark.py <实验目录> --plot` 生成中文 `report.md`、数值 `summary.json` 及矢量 PDF/SVG 四联图。绘图需要 `reportlab`；汇总本身不需要额外 Python 包。图中分别展示 NFP 时间、采样堆峰值、缓存峰值条目和完整解板数，明确标注旧路线的时间截断；`--allow-partial` 仅用于中途检查布局，会显示未完成标记。
+
+已用堆峰值为采样观测，可能漏过短时分配峰值；强制外部终止时仅保留最近心跳的观测下界并标记测量不完整。原始日志和单次测量不应用来声称统计显著性。论文实验应在独占机器上使用 `--workers 1`，报告硬件、JVM 和多次重复结果；有时限截断的旧路线时间和内存不能作为其自然完成值或用于精确加速比。
 
 ## 混合排样收敛统计
 

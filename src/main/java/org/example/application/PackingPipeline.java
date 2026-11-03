@@ -2,7 +2,7 @@ package org.example.application;
 
 import org.example.beamsearch.application.NFPToBeamSearchBridge;
 import org.example.beamsearch.application.PackingConvergenceRecorder;
-import org.example.nfp.BatchBlockStitcher;
+import org.example.nfp.NfpStitchingRouter;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -73,7 +73,7 @@ public final class PackingPipeline {
         for (Path caseJsonFile : caseJsonFiles) {
             // NFP 独立计时（含该阶段读写）；不占用矩形排样的全局截止时间。
             long nfpStarted = System.nanoTime();
-            Path nfpResultFile = BatchBlockStitcher.stitchCase(caseJsonFile, nfpResultDirectory);
+            Path nfpResultFile = NfpStitchingRouter.stitchCase(caseJsonFile, nfpResultDirectory);
             long nfpTimeMs = Math.max(0L, (System.nanoTime() - nfpStarted) / 1_000_000L);
             System.out.printf(java.util.Locale.ROOT, "NFP stitching stage time: %.3fs%n", nfpTimeMs / 1000.0);
             if (nfpResultFile == null || !Files.isRegularFile(nfpResultFile)) {

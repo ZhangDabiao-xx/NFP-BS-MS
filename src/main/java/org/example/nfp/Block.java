@@ -55,6 +55,30 @@ public class Block {
         return new Block(placements, item.rotate);
     }
 
+    /**
+     * 新路线输出专用：矩形桥接器只能表达基准方向和额外 90 度。
+     * 整体旋转到原来允许的基准方向，再保留可准确表达的方向；不扩张原方向集。
+     * 旧路线不会调用该方法，原有组块及写出顺序均保持不变。
+     */
+    Block canonicalizeForRectanglePacking() {
+        int base = rotate.get(0);
+        boolean allowQuarterTurn = false;
+        for (int angle : rotate) {
+            if (rotate.contains(PolygonItem.normalizeRotation(angle + 90))) {
+                base = angle;
+                allowQuarterTurn = true;
+                break;
+            }
+        }
+        List<Integer> canonicalRotations = allowQuarterTurn ? List.of(0, 90) : List.of(0);
+        if (base == 0 && rotate.equals(canonicalRotations)) return this;
+        List<ItemPlacement> transformed = new ArrayList<>(placements.size());
+        for (ItemPlacement placement : placements) {
+            transformed.add(placement.rotated(base));
+        }
+        return new Block(transformed, canonicalRotations);
+    }
+
     public Block withAdditionalItem(PolygonItem item, PolygonStitcher.StitchingCandidate candidate) {
         List<Integer> nextRotations = validRotationsAfter(item, candidate.movingRotationDegrees);
         List<ItemPlacement> nextPlacements = new ArrayList<>(placements);
@@ -386,6 +410,16 @@ public class Block {
                     candidateContactLength,
                     candidateMinBoundaryDistance,
                     candidateCombinedFillRate,
+                    candidateCavityInsertion);
+        }
+
+        /** 刚体旋转同时作用于原点相对角和位移向量，之后由 Block 统一平移归一化。 */
+        private ItemPlacement rotated(int angle) {
+            Point rotatedTranslation = Geometry.rotatePolygon(List.of(translation), angle).get(0);
+            return new ItemPlacement(item, selectedRelativeRotation + angle, rotatedTranslation,
+                    Geometry.rotatePolygon(placedPoints, angle), sourceType, candidateScore2,
+                    candidateNormalizedSBox, candidateSArea, candidateCombinedScore,
+                    candidateContactLength, candidateMinBoundaryDistance, candidateCombinedFillRate,
                     candidateCavityInsertion);
         }
     }

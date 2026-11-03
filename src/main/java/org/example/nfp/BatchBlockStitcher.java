@@ -1663,6 +1663,8 @@ public class BatchBlockStitcher {
                 item.points, item.area, relativeRotations, item.smallItem, effectiveGenerationCap)
                 + "|" + (isProfileMode() ? ACTIVE_SELECTION_MODEL.get().id() : "baseline");
         PolygonStitcher.StitchingResult nfpResult = nfpCache.get(cacheKey);
+        // 仅在显式监控作用域内计数；不改变旧路线缓存或候选选择。
+        NfpRunMetrics.legacyLookup(nfpResult != null);
         if (nfpResult == null) {
             nfpResult = PolygonStitcher.findTopStitchesForFixedPolygons(
                     fixedPolygons,
@@ -1676,6 +1678,7 @@ public class BatchBlockStitcher {
                     isProfileMode() ? ACTIVE_SELECTION_MODEL.get() : null,
                     item);
             nfpCache.put(cacheKey, nfpResult);
+            NfpRunMetrics.legacyCacheSize(nfpCache.size());
         }
 
         if (!nfpResult.stitched) {

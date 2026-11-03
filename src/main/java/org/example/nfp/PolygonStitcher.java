@@ -345,6 +345,7 @@ public class PolygonStitcher {
             for (List<Point> fixedPolygon : fixedPolygons) {
                 NfpSearchSession.checkDeadline();
                 // 外部拼接只需要外 NFP；内 NFP 表示 B 完全位于 A 内部，最终会被重叠校验排除。
+                NfpRunMetrics.primitiveCall(); // 可选监控；仅实验入口可启用预算，不改变候选规则。
                 NFPResult nfpResult = NFPComputer.computeNFP(fixedPolygon, rotatedPolygonB, true, false);
                 if (!nfpResult.success) {
                     lastError = nfpResult.errorMsg;
@@ -407,6 +408,28 @@ public class PolygonStitcher {
 
         return new StitchingResult(true, true, "Best stitching placement found", firstFixedPolygon, polygonB,
                 bestOuterNfp, bestHoles, retainedCandidates, retainedCandidates, retainedBestCandidate);
+    }
+
+    /**
+     * 新路线专用单位置校验入口。复用既有评分及精确校验，不进入旧路线的全位置列表。
+     * 返回对象只由有界候选集合保留，未入选对象在本次位置处理后即可释放。
+     */
+    static StitchingCandidate boundedCandidate(List<List<Point>> fixed, double area, double boxArea,
+                                                List<Point> moving, double movingArea, int rotation,
+                                                Point location, boolean requireCavity) {
+        BBox base = boundingBoxOfPolygons(fixed);
+        Point translation = location.sub(moving.get(0));
+        BBox original = Geometry.polygonBBox(moving);
+        double minX = Math.min(base.minX, original.minX + translation.x);
+        double minY = Math.min(base.minY, original.minY + translation.y);
+        double maxX = Math.max(base.maxX, original.maxX + translation.x);
+        double maxY = Math.max(base.maxY, original.maxY + translation.y);
+        double nextArea = (maxX - minX) * (maxY - minY);
+        // 安全的必要条件先行，避免为无填充率收益的位置复制全部点集和计算接触距离。
+        if (nextArea <= 0 || (area + movingArea) / nextArea <= area / boxArea + SCORE_EPS) return null;
+        StitchingCandidate candidate = scoreCandidate("BOUNDED_NFP", 0, 0, rotation, location,
+                fixed, base, area, boxArea, moving, movingArea);
+        return filterValidCandidates(List.of(candidate), fixed, requireCavity, 1).isEmpty() ? null : candidate;
     }
 
     /** Stable model ordering; legacy geometry fields remain the deterministic tie breakers. */
