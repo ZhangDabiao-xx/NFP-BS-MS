@@ -12,7 +12,7 @@ public final class PackingRuntimeConfig {
     public static final String AGENT_EXPERIMENT_BUDGET_PROPERTY = "nfp.agent.packingBudgetMs";
 
     /** 手动配置入口：单案例完整排样预算，单位为秒（初排、插入、优化及下界均占用）。 */
-    public static final long GLOBAL_PACKING_TIME_SECONDS = 180L;
+    public static final long GLOBAL_PACKING_TIME_SECONDS = 600L;
     /** 初始排样每张板的束搜索上限，优先件和普通件均适用，单位为秒。 */
     public static final long INITIAL_BOARD_TIME_SECONDS = 1L;
     /** 内部兼容毫秒接口，不再表示仅重排优化的预算。 */

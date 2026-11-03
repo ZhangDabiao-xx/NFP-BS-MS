@@ -12,11 +12,11 @@ import java.nio.file.Path;
  * Agent 实验结果。它是所有优化实验进行效果比较时的唯一基线。</p>
  */
 public final class BaselinePackingApplication {
-    private static final Path DEFAULT_CASE_PATH = Path.of("data", "inputData3");
+    private static final Path DEFAULT_CASE_PATH = Path.of("data", "ALClass");
     /** 默认 NFP 输出目录；无参数或只指定输入时使用，三个参数可显式覆盖。 */
-    private static final Path NFP_OUTPUT_DIRECTORY = Path.of("data", "irrectangle", "420","test_420s", "NFP");
+    private static final Path NFP_OUTPUT_DIRECTORY = Path.of("data", "irrectangle", "ALClass","ALClass_600s", "NFP");
     /** 默认混排输出目录；桥接文件保存在其 material/<案例名>/ 子目录。 */
-    private static final Path PACKING_OUTPUT_DIRECTORY = Path.of("data", "irrectangle", "420","test_420s", "Packing");
+    private static final Path PACKING_OUTPUT_DIRECTORY = Path.of("data", "irrectangle", "ALClass","ALClass_600s", "Packing");
 
     /** 收敛统计开关：只有设为 true 才采样和输出 CSV，不影响纯矩形入口。 */
     private static final boolean ENABLE_CONVERGENCE_STATISTICS = false;
