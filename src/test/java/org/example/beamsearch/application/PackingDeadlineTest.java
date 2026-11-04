@@ -26,10 +26,12 @@ class PackingDeadlineTest {
     Path temporary;
 
     @Test
-    void countsPostStitchingCopiesRatherThanTypesAndUsesLinearAllocation() {
+    void allocatesFromLowerBoundsAndClampsTheShareToTheGlobalBudget() {
         assertEquals(75_000, PriorityFirstPacker.priorityStageBudgetMs(300_000, 25, 100));
         assertEquals(300_000, PriorityFirstPacker.priorityStageBudgetMs(300_000, 100, 100));
         assertEquals(0, PriorityFirstPacker.priorityStageBudgetMs(300_000, 0, 100));
+        assertEquals(300_000, PriorityFirstPacker.priorityStageBudgetMs(300_000, 101, 100));
+        assertEquals(0, PriorityFirstPacker.priorityStageBudgetMs(300_000, 1, 0));
     }
 
     @Test
@@ -86,7 +88,7 @@ class PackingDeadlineTest {
         try (PrintStream capture = new PrintStream(new ByteArrayOutputStream()) {
             @Override
             public void println(String line) {
-                // 两个优先件占总数一半：500ms 配额减去 400ms 初排，优化只能申请 100ms。
+                // 本例优先下界2、总下界4：500ms 配额减去400ms初排，只能申请100ms优化。
                 if (line.startsWith("Utilization of the 1th large board:")) {
                     nanos.set(400_000_000L);
                 }

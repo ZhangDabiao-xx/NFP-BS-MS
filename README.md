@@ -34,9 +34,9 @@ mvn exec:java '-Dexec.args="data/inputData2/Cabinet1.json data/custom-nfp data/c
 
 ## 公平比较的全局排样计时
 
-手动修改 `PackingRuntimeConfig.GLOBAL_PACKING_TIME_SECONDS`（默认 600 秒）。纯矩形与混合排样共用一个单调时钟截止时间，覆盖下界计算、优先初排/优化、普通件插入、普通件初排/优化。NFP 阶段单独计时，不占该排样预算。
+手动修改 `PackingRuntimeConfig.GLOBAL_PACKING_TIME_SECONDS`（当前 300 秒）。纯矩形与混合排样共用一个单调时钟截止时间，覆盖下界计算、优先初排/优化、普通件插入、普通件初排/优化。NFP 阶段单独计时，不占该排样预算。
 
-优先阶段软配额为 `T × 拼接后优先块数量 / 拼接后总块数量`，数量按实际副本数计算，不按类型数或原始多边形数计算。优先初排同时受全局时限和单板束搜索最多 1 秒约束；优先优化使用配额减去初排实际耗时后的非负剩余时间。插入阶段为后续普通初排保留时间，普通初排和优化使用全局剩余时间；没有普通件时跳过插入。优先和普通初排均保留单板 1 秒束搜索上限（`PackingRuntimeConfig.INITIAL_BOARD_TIME_SECONDS`）；单板到时继续后续板，全局到时停止整个案例。无进展时的原有贪心兜底仍受全局时限约束。
+混排优先阶段软配额为 `T × LBp / LBall`，比例上限为1。两个下界分别针对拼接后优先组块和全部组块的外接矩形，按实际副本数和各自允许旋转方向计算，取面积、DFF及适用时BM下界的最大值。下界仅用于配额，不新增优化器的下界停止条件，也不代表原始多边形案例的全局下界。下界预计算计入全局时间并从优先配额扣除；优先优化使用配额减去下界预计算和优先初排实际耗时后的非负剩余时间。优先初排同时受全局时限和单板束搜索最多1秒约束，不受软配额限制。插入阶段为后续普通初排保留时间，普通初排和优化使用全局剩余时间；没有普通件时跳过插入。纯矩形入口不新增配额预计算，继续使用完整预算。优先和普通初排均保留单板1秒束搜索上限（`PackingRuntimeConfig.INITIAL_BOARD_TIME_SECONDS`）；单板到时继续后续板，全局到时停止整个案例。无进展时的原有贪心兜底仍受全局时限约束。
 
 各阶段到达全局时间后停止后续搜索；完整解可能来不及产生。`total.txt`、控制台和 `run-report.json` 区分 `TIMEOUT`、是否已有完整解、超时阶段及未排数量。部分布局只供诊断，不是完整可行解，不能用更少的板数参与排名。已有完整解而优化到时的案例会同时记录 `TIMEOUT` 和 `complete=true`。
 
@@ -46,11 +46,13 @@ mvn exec:java '-Dexec.args="data/inputData2/Cabinet1.json data/custom-nfp data/c
 
 插入阶段一次性生成轻量候选类型顺序，保持原面积与尺寸评分以及稳定排序的平局顺序，不为每次选择重新创建全部 `GeneralBlock`。每个类型仍按“成功则继续下一副本，失败则换类型”处理。先在当前空闲矩形中尝试直接放置，保持既有物品坐标不变；无可行空隙时，再把当前板全部物品和候选一起做单板重排。单板验证最多构造一张板，实际剩余数量为零时可提前返回；贪心估分不能替代完整放置检查。失败或达到插入截止时间时保留原板和准确的剩余数量。
 
-在进入插入阶段时计算普通件矩形面积下界 `Lo = ceil(普通件矩形总面积 / 板面积)`，保留 `min(全局剩余时间, Lo × 单板初排时间 × ORDINARY_INITIAL_RESERVE_FACTOR)`。系数在 `PackingRuntimeConfig` 手动设置，默认 `2.0`。插入软截止为全局截止减去保留时间；到达软截止转入普通初排，不标记全局超时。该估计不是额外板数下界，也不是完整解的数学保证。优先阶段配额仍使用原数量比例，本次未切换到下界比例。
+在进入插入阶段时计算普通件矩形面积下界 `Lo = ceil(普通件矩形总面积 / 板面积)`，保留 `min(全局剩余时间, Lo × 单板初排时间 × ORDINARY_INITIAL_RESERVE_FACTOR)`。系数在 `PackingRuntimeConfig` 手动设置，默认 `2.0`。插入软截止为全局截止减去保留时间；到达软截止转入普通初排，不标记全局超时。该估计不是额外板数下界，也不是完整解的数学保证。
 
 `run-report.json` 增加 `insertionMonitoring`：候选池构造次数、候选尝试/面积拒绝次数、直接插入和重排成功次数、单板重排次数、各项实际秒数、保留初排时间和停止原因。`total.txt` 与控制台同步打印摘要。纯矩形入口和 NFP 求解不经过这些插入改动。
 
 验证脚本 `src/test/python/benchmark_insertion.py` 对工业十二案例和 ALClass 十二案例重放同一份冻结 NFP 输出，使用修改前后两个程序、相同的 600 秒排样预算和 JVM 参数。重放不重算 NFP，NFP 时间列为零，单独衡量排样修改。输出目录为 `data/verification/insertion-20261103`，每个案例保存两版本原始输出、校验结果及插入监控；完整性和 `(Np,Nb)` 必须一起比较，不能以未排完的板数声称改进。
+
+下界配额对照使用同一脚本加 `--families industrial --seconds 300`，结果单独写入 `data/verification/quota-lower-bound-300s-20261104`，不覆盖前次600秒插入实验。运行 `summarize_insertion.py <结果目录> --comparison allocation` 独立检查几何、数量和方向并汇总。`run-report.json` 的 `priorityTimeAllocation` 记录两个下界、配额比例和计算秒数，`timingSeconds.allocationLowerBounds` 单列预计算开销；`total.txt`与控制台同步输出。
 
 ## 大规模不规则物品的独立 NFP 路线
 

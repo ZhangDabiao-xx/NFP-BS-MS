@@ -49,6 +49,10 @@ public class ExecutionResult {
     /** 全局排样预算、优先阶段软配额及终止状态；内部保留毫秒，输出统一换算秒。 */
     public long packingTimeLimitMs;
     public long priorityStageBudgetMs;
+    /** 仅用于混排时间分配，不作为两阶段优化器的新增停止下界。 */
+    public StageLowerBound priorityAllocationLowerBound;
+    public StageLowerBound totalAllocationLowerBound;
+    public long allocationLowerBoundTimeMs;
     public boolean timedOut;
     public String timeoutStage = "";
     public boolean complete = true;

@@ -73,6 +73,20 @@ public final class RunReportWriter {
         report.addProperty("boardCountScope", result.complete ? "complete_solution" : "partial_layout");
         report.add("repackMonitoring", repackMonitoring(result));
         report.add("insertionMonitoring", new GsonBuilder().create().toJsonTree(result.insertionStatistics.toReport()));
+        if (result.priorityAllocationLowerBound != null) {
+            // 下界仅服务于配额；与优化停止条件的阶段下界分开记录。
+            JsonObject allocation = new JsonObject();
+            allocation.addProperty("method", "post_stitching_rectangle_lower_bound_ratio");
+            allocation.addProperty("priorityLowerBound", result.priorityAllocationLowerBound.lowerBound());
+            allocation.addProperty("totalLowerBound", result.totalAllocationLowerBound.lowerBound());
+            allocation.addProperty("ratio", Math.min(1.0, (double) result.priorityAllocationLowerBound.lowerBound()
+                    / Math.max(1, result.totalAllocationLowerBound.lowerBound())));
+            allocation.addProperty("calculationTimeSeconds", seconds(result.allocationLowerBoundTimeMs));
+            allocation.addProperty("priorityStageBudgetSeconds", seconds(result.priorityStageBudgetMs));
+            allocation.addProperty("calculationChargedToPriorityQuota", true);
+            allocation.addProperty("scope", "fixed_nfp_block_bounding_rectangles");
+            report.add("priorityTimeAllocation", allocation);
+        }
         report.add("verification", verification(result, inputWorkpieceCount, placedWorkpieceCount));
         if (result.rectangleLowerBound != null) {
             report.add("rectangleLowerBound", rectangleLowerBound(result));
@@ -117,6 +131,7 @@ public final class RunReportWriter {
         // 下界开销单列；totalOptimization 仍只统计正式优化，totalPacking 包含下界计算。
         timing.addProperty("priorityLowerBound", seconds(stageLowerBoundTimeMs(result.priorityRepackStatistics)));
         timing.addProperty("ordinaryLowerBound", seconds(stageLowerBoundTimeMs(result.ordinaryRepackStatistics)));
+        timing.addProperty("allocationLowerBounds", seconds(result.allocationLowerBoundTimeMs));
         timing.addProperty("initialPacking", seconds(result.initialPackingTimeMs));
         timing.addProperty("totalOptimization", seconds(result.totalSolveTimeMs));
         timing.addProperty("totalPacking", seconds(result.totalPackingTimeMs));

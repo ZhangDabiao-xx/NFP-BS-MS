@@ -10,6 +10,7 @@ parser.add_argument('--after-jar',type=Path,default=Path('tmp/insertion-20261103
 parser.add_argument('--seconds',type=int,default=600)
 parser.add_argument('--workers',type=int,default=4)
 parser.add_argument('--java',default='D:/java/jdk17/bin/java.exe')
+parser.add_argument('--families',nargs='+',choices=['industrial','ALClass'],default=['industrial','ALClass'])
 args=parser.parse_args()
 if args.seconds<=0 or args.workers<1:parser.error('Positive time limit and worker count required')
 OUT=args.output.resolve()
@@ -30,6 +31,8 @@ for index in [6,7,9,10,11,12,1,2,3,4,5,8]:
     source=ROOT/'data/ALClass'/f'{name}.json'
     nfp=ROOT/'data/verification/nfp-large-20261103/alclass-comparison-final'/name/'LARGE_SCALE/nfp'/f'{name}.txt'
     jobs.append(('ALClass',name,source,nfp))
+# The same frozen-input replay can isolate an industrial-only allocation study.
+jobs=[job for job in jobs if job[0] in args.families]
 protocol=dict(packing_seconds=SECONDS,max_heap='2g',workers=WORKERS,
     jvm_flags=['-XX:ActiveProcessorCount=1','-XX:+UseSerialGC','-Dfile.encoding=UTF-8'],
     scope='Packing-only; fixed original inputs and fixed NFP outputs. No NFP recomputation.',

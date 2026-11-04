@@ -359,6 +359,13 @@ public class LoadingTestRun {
         writer.println("Packing budget scope: lower bound, initial packing, insertion and optimization; NFP excluded.");
         writer.println("Global packing time limit: " + formatSeconds(result.packingTimeLimitMs) + "s");
         writer.println("Priority solve-and-optimize allocation: " + formatSeconds(result.priorityStageBudgetMs) + "s");
+        if (result.priorityAllocationLowerBound != null) {
+            writer.println("Priority allocation method: post-stitching rectangle lower-bound ratio");
+            writer.println("Priority allocation lower bound: " + result.priorityAllocationLowerBound.lowerBound());
+            writer.println("All workpieces allocation lower bound: " + result.totalAllocationLowerBound.lowerBound());
+            writer.println("Allocation lower-bound calculation time: "
+                    + formatSeconds(result.allocationLowerBoundTimeMs) + "s");
+        }
         writer.println("NFP stitching time: " + formatSeconds(result.nfpTimeMs) + "s");
         writer.println("Priority solve time: " + formatSeconds(result.prioritySolveTimeMs) + "s");
         writer.println("Priority optimize time: " + formatSeconds(result.priorityOptimizeTimeMs) + "s");

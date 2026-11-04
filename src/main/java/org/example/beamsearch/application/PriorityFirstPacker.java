@@ -9,7 +9,7 @@ import java.util.*;
 
 /**
  * 优先件构造/优化、普通件插入、普通件构造/优化共用一个案例截止时间。
- * 优先阶段配额按 NFP 拼接后的工件数量计算；插入为普通初排保留时间，全局截止不变。
+ * 混排优先阶段配额按拼接后矩形下界之比计算；插入为普通初排保留时间，全局截止不变。
  */
 public final class PriorityFirstPacker {
     private static final String PRIORITY_COLOR = "1";
@@ -71,9 +71,36 @@ public final class PriorityFirstPacker {
                 priorityBoxes.add(box);
             }
         }
-        long priorityQuota = priorityStageBudgetMs(budget.limitMs(), countWorkpieces(priorityBoxes),
-                countWorkpieces(allBoxes));
         boolean hasOrdinary = countWorkpieces(allBoxes) > countWorkpieces(priorityBoxes);
+        long quotaStart = PackingDeadline.nowMillis();
+        StageLowerBound priorityAllocationBound = null;
+        StageLowerBound totalAllocationBound = null;
+        long allocationTime = 0;
+        // 只在优先/普通并存时计算配额下界；纯矩形入口保留原来的全预算及停止条件。
+        long priorityQuota = priorityBoxes.isEmpty() ? 0 : budget.limitMs();
+        if (hasOrdinary && !priorityBoxes.isEmpty()
+                && !budget.expired("time_allocation_lower_bounds")) {
+            priorityAllocationBound = StageLowerBoundCalculator.calculate(
+                    new Instance(new ArrayList<>(priorityBoxes), container), "allocation_priority_rectangles",
+                    () -> budget.expired("time_allocation_lower_bounds"));
+            // 第一项计算到全局截止时不再启动第二项计算或任何排样阶段。
+            if (!budget.expired("time_allocation_lower_bounds")) {
+                totalAllocationBound = StageLowerBoundCalculator.calculate(
+                        new Instance(new ArrayList<>(allBoxes), container), "allocation_all_rectangles",
+                        () -> budget.expired("time_allocation_lower_bounds"));
+                priorityQuota = priorityStageBudgetMs(budget.limitMs(), priorityAllocationBound.lowerBound(),
+                        totalAllocationBound.lowerBound());
+            } else {
+                priorityQuota = 0;
+            }
+            allocationTime = PackingDeadline.nowMillis() - quotaStart;
+            if (totalAllocationBound != null) {
+                System.out.printf(Locale.ROOT,
+                        "Priority allocation: LBp=%d, LBall=%d, quota=%.3fs, lower-bound calculation=%.3fs.%n",
+                        priorityAllocationBound.lowerBound(), totalAllocationBound.lowerBound(),
+                        priorityQuota / 1000.0, allocationTime / 1000.0);
+            }
+        }
         long[] times = new long[5];
         ExecutionResult priorityBoards = null;
         ExecutionResult ordinaryBoards = null;
@@ -90,8 +117,9 @@ public final class PriorityFirstPacker {
             priorityStats = RepackStatistics.notRun("global_time_limit_reached");
             if (!budget.expired("priority_initial")) {
                 requireAllWorkpiecesPlaced(priorityBoards, priorityInstance, "priority packing");
-                // 初排只受全局时限；优先优化不得突破“配额减去初排耗时”的软截止时间。
-                long priorityDeadline = Math.min(budget.deadlineMillis(), priorityStart + priorityQuota);
+                // 初排仍只受全局时限；下界预计算和初排均从优先配额扣除，不能额外增加预算。
+                long priorityDeadline = Math.min(budget.deadlineMillis(),
+                        (priorityAllocationBound == null ? priorityStart : quotaStart) + priorityQuota);
                 long start = PackingDeadline.nowMillis();
                 System.out.println("Stage: priority_optimization");
                 priorityBoards = GlobalRepackOptimizer.optimizeUntil(priorityInstance, priorityBoards,
@@ -161,6 +189,9 @@ public final class PriorityFirstPacker {
         ExecutionResult result = finishResult(allBoxes, originalCounts, priorityBoards, ordinaryBoards, priorityStats,
                 ordinaryStats, times, priorityQuota, budget);
         result.insertionStatistics = insertionStats;
+        result.priorityAllocationLowerBound = totalAllocationBound == null ? null : priorityAllocationBound;
+        result.totalAllocationLowerBound = totalAllocationBound;
+        result.allocationLowerBoundTimeMs = allocationTime;
         return result;
     }
 
@@ -178,12 +209,13 @@ public final class PriorityFirstPacker {
         return Math.min(remainingMs, (long) Math.ceil(estimate));
     }
 
-    /** 配额按拼接后实际数量（Box.count），而不是类型数或原始多边形成员数计算。 */
-    static long priorityStageBudgetMs(long totalMs, long priorityCount, long totalCount) {
-        if (totalMs <= 0 || priorityCount <= 0 || totalCount <= 0) {
+    /** 下界均对应固定 NFP 组块的外接矩形，按副本数量和逐件允许方向计算。 */
+    static long priorityStageBudgetMs(long totalMs, long priorityBound, long totalBound) {
+        if (totalMs <= 0 || priorityBound <= 0 || totalBound <= 0) {
             return 0;
         }
-        return (long) (totalMs * Math.min(1.0, (double) priorityCount / totalCount));
+        // 不同下界松紧程度可能造成 LBp > LBall；配额最多为完整预算。
+        return (long) (totalMs * Math.min(1.0, (double) priorityBound / totalBound));
     }
 
     /** 优先/普通初排保留单板一秒搜索上限，同时继承案例的全局截止时间。 */

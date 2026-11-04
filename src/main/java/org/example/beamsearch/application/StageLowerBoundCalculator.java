@@ -7,6 +7,7 @@ import org.example.beamsearch.lb.entity.Item;
 import org.example.beamsearch.lb.solver.RectangleLowerBoundSolver;
 
 import java.util.ArrayList;
+import java.util.function.BooleanSupplier;
 
 /** 将混排阶段已经矩形化的物品转换为下界输入，不修改原 Box 或其物品编号队列。 */
 final class StageLowerBoundCalculator {
@@ -17,6 +18,11 @@ final class StageLowerBoundCalculator {
     private StageLowerBoundCalculator() { }
 
     static StageLowerBound calculate(Instance instance, String scope) {
+        return calculate(instance, scope, () -> false);
+    }
+
+    /** 配额预计算也计入全局预算；取消时保留已算出的合法下界。 */
+    static StageLowerBound calculate(Instance instance, String scope, BooleanSupplier expired) {
         long start = System.nanoTime();
         ArrayList<Item> items = new ArrayList<>();
         int rotatableCount = 0;
@@ -68,7 +74,7 @@ final class StageLowerBoundCalculator {
         }
         // true 只启用“按物品判断”的旋转支持，各 Item 的 rotatable 仍独立生效。
         RectangleLowerBoundSolver.Result calculation = RectangleLowerBoundSolver.solveDetailed(
-                instance.length, instance.width, items.toArray(Item[]::new), true, false);
+                instance.length, instance.width, items.toArray(Item[]::new), true, false, expired);
         StageLowerBound bound = new StageLowerBound(scope, items.size(), rotatableCount,
                 calculation, Math.max(0L, System.nanoTime() - start));
         System.out.println("[Stage lower bound] scope=" + scope + ", lowerBound=" + bound.lowerBound()

@@ -43,13 +43,16 @@ class PriorityFirstPackerCompletenessTest {
         }
         assertEquals(13, Files.readAllLines(output.resolve("optimized.csv")).size());
         String log = Files.readString(output.resolve("optimized.log"));
-        // 混排不再计算阶段下界，达到十板后也应按原优化规则继续搜索。
-        assertFalse(log.contains("[Stage lower bound]"));
+        // 下界只用于分配时间，不新增优化停止条件；达到十板后仍按原规则继续搜索。
+        assertTrue(log.contains("scope=allocation_priority_rectangles"));
+        assertTrue(log.contains("scope=allocation_all_rectangles"));
+        assertFalse(log.contains("scope=priority_rectangles,"));
         assertFalse(log.contains("Packing lower bound reached"));
         assertFalse(log.contains("Rectangle case lower bound="));
         var report = JsonParser.parseString(Files.readString(output.resolve("llm/run-report.json")))
                 .getAsJsonObject();
         assertFalse(report.has("rectangleLowerBound"));
+        assertTrue(report.has("priorityTimeAllocation"));
         var priority = report.getAsJsonObject("repackMonitoring").getAsJsonObject("priority");
         assertTrue(priority.get("executed").getAsBoolean());
         assertFalse(priority.has("stageLowerBound"));
