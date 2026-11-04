@@ -276,7 +276,7 @@ public class BeamSearch {
     }
 
     /**
-     * 在已有优先件板材中插入普通件，并共享一个全局绝对截止时间。
+     * 在已有优先件板材中插入普通件，遵守不晚于全局截止的插入软截止时间。
      *
      * <p>普通件插入必须保持优先件板材数量不变，因此即使时间已经耗尽，
      * 也要把尚未处理的 seedBoard 原样复制到结果中。这样第三阶段可以
@@ -284,17 +284,19 @@ public class BeamSearch {
      *
      * @param seedBoards 优先件阶段产生的板材快照
      * @param allowedTypes 与 inst.boxes 对应的可继续排样类型
-     * @param deadlineMillis 全局绝对截止时间，使用 PackingDeadline.nowMillis() 的时间基准
+     * @param deadlineMillis 插入绝对截止时间，使用 PackingDeadline.nowMillis() 的时间基准
      * @return 插入普通件后的板材结果
      */
     public ExecutionResult packIntoExistingBoardsUntil(List<BoardStateSnapshot> seedBoards,
                                                         boolean[] allowedTypes,
                                                         long deadlineMillis) {
         ExecutionResult result = new ExecutionResult();
+        result.insertionStatistics.executed = true;
         if (seedBoards == null || seedBoards.isEmpty()) {
             // 没有优先件 seedBoard 时，普通件仍然没有开始插入，必须把
             // 允许类型的完整剩余数量传给第三阶段，不能误报为已排完。
             fillUnplacedBoxes(result, initialFreeBoxes(allowedTypes), allowedTypes);
+            result.insertionStatistics.stopReason = "no_priority_boards";
             return result;
         }
 
@@ -310,6 +312,7 @@ public class BeamSearch {
             }
             fillUnplacedBoxes(result, freeBoxes, allowedTypes);
             result.setAvgUtilization();
+            result.insertionStatistics.stopReason = "insertion_time_limit_reached";
             return result;
         }
 
@@ -330,6 +333,12 @@ public class BeamSearch {
     /** 第一层扩展及其完成估计同样服从传入的绝对截止时间。 */
     private State searchOneBoardUntil(State initialState, int timeLimit, int minCon, int volumeType,
                                       int maxBeamWidth, long deadlineMillis) {
+        return searchOneBoardUntil(initialState, timeLimit, minCon, volumeType, maxBeamWidth, deadlineMillis, false);
+    }
+
+    /** 插入可行性验证找到实际完整状态即可返回，常规初排沿用原搜索规则。 */
+    private State searchOneBoardUntil(State initialState, int timeLimit, int minCon, int volumeType,
+                                      int maxBeamWidth, long deadlineMillis, boolean requireComplete) {
         Node bestNode = new Node();
         State bestPartialState = initialState;
         long startTime = PackingDeadline.nowMillis();
@@ -366,6 +375,7 @@ public class BeamSearch {
                     }
 
                     Node currentNode = newNodes.poll();
+                    if (requireComplete && allPlaced(currentNode.state)) return currentNode.state;
                     ArrayList<Node> children = new ArrayList<>();
                     int childCount = currentNode.state.countPlacedBlock() == 0
                             ? width * width
@@ -382,6 +392,8 @@ public class BeamSearch {
                         }
                     } else {
                         for (Node child : children) {
+                            // 贪心估分不等于实际完整放置，提前成功必须检查真实剩余数量。
+                            if (requireComplete && allPlaced(child.state)) return child.state;
                             // 截止前已产生的部分放置仍是合法解，不能因尚未到叶节点而丢失。
                             if (child.state.getPackedVolume() > bestPartialState.getPackedVolume()) {
                                 bestPartialState = child.state;
@@ -411,8 +423,35 @@ public class BeamSearch {
         return bestNode.state == null ? bestPartialState : bestNode.state;
     }
 
+    private static boolean allPlaced(State state) {
+        for (int count : state.getFreeBoxes()) if (count > 0) return false;
+        return true;
+    }
+
+    /** 真正的单板验证：最多搜索一张板；剩余未放置时返回失败，不再构造第二张板。 */
+    public ExecutionResult solveSingleBoardUntil(long deadlineMillis) {
+        ExecutionResult result = new ExecutionResult();
+        if (PackingDeadline.nowMillis() >= deadlineMillis) {
+            fillUnplacedBoxes(result, initialFreeBoxes(null), null);
+            result.complete = false;
+            return result;
+        }
+        GeneralBlock[] blocks = new BlockGenerator(inst).generateSingleBlock(true);
+        State initial = State.createInitState(inst, spaceManager, blocks);
+        int remainingMs = (int) Math.min(Integer.MAX_VALUE, Math.max(1L, deadlineMillis - PackingDeadline.nowMillis()));
+        State found = searchOneBoardUntil(initial, remainingMs, 0, 0,
+                PackingRuntimeConfig.maxBeamWidth(), deadlineMillis, true);
+        if (hasPlacedWorkpiece(initial, found)) {
+            result.solution = found.toSolution();
+            result.solutions.add(result.solution);
+        }
+        fillUnplacedBoxes(result, found.getFreeBoxes(), null);
+        result.complete = allPlaced(found);
+        return result;
+    }
+
     /**
-     * 使用“候选普通件整体重排”策略向既有 Sp 逐张插入普通件。
+     * 使用“候选普通件快速填空、失败后单板重排”策略向既有 Sp 逐张插入普通件。
      *
      * <p>每次选择当前最大连续空闲区所在的 Sp，再依次尝试一个普通件。候选件先通过
      * 矩形占用面积上界：当前板材中全部已放工件面积加候选面积超过板材面积时必定失败；
@@ -430,6 +469,13 @@ public class BeamSearch {
         ExecutionResult result = new ExecutionResult();
         int[] freeBoxes = initialFreeBoxes(allowedTypes);
         List<BoardStateSnapshot> remainingBoards = new ArrayList<>(seedBoards);
+        long started = PackingDeadline.nowMillis();
+        InsertionStatistics stats = result.insertionStatistics;
+        stats.executed = true;
+        stats.insertionLimitMs = Math.max(0L, deadlineMillis - started);
+        int[] candidateOrder = InsertionCandidateOrder.build(inst, allowedTypes);
+        stats.candidatePoolBuilds = 1;
+        stats.candidateTypes = candidateOrder.length;
 
         while (!remainingBoards.isEmpty()) {
             if (PackingDeadline.nowMillis() >= deadlineMillis) {
@@ -442,20 +488,22 @@ public class BeamSearch {
             BoardStateSnapshot updatedBoard = tryInsertCandidatesByRepacking(
                     selectedBoard,
                     freeBoxes,
-                    allowedTypes,
-                    remainingBoards.size() + 1,
-                    deadlineMillis);
+                    candidateOrder, deadlineMillis, stats);
+            stats.boardsProcessed++;
             result.solutions.add(updatedBoard.toSolution(inst));
             result.boardStates.add(updatedBoard);
         }
 
         fillUnplacedBoxes(result, freeBoxes, allowedTypes);
         result.setAvgUtilization();
+        stats.elapsedMs = Math.max(0L, PackingDeadline.nowMillis() - started);
+        stats.stopReason = Arrays.stream(freeBoxes).sum() == 0 ? "all_ordinary_inserted"
+                : PackingDeadline.nowMillis() >= deadlineMillis ? "insertion_time_limit_reached" : "candidates_exhausted";
         return result;
     }
 
     /**
-     * 将未处理的 Sp 原样写入插入结果，保证全局时间耗尽时优先件板材不会丢失。
+     * 将未处理的 Sp 原样写入插入结果，保证插入截止后优先件板材不会丢失。
      *
      * @param result 正在构建的插入阶段结果。
      * @param boards 尚未进行普通件插入的 Sp 板材快照。
@@ -472,78 +520,72 @@ public class BeamSearch {
      *
      * @param original 当前选定的 Sp 板材快照。
      * @param freeBoxes 混合实例中每种普通件尚未使用的数量；成功时会原地扣减。
-     * @param allowedTypes 普通件类型允许掩码。
-     * @param remainingBoardCount 包含当前 Sp 在内、尚待处理的 Sp 数量（保留内部调用签名）。
+     * @param candidateOrder 本阶段一次性计算的类型顺序。
      * @param deadlineMillis 当前案例排样的全局绝对截止时间，单位为毫秒。
      * @return 已提交零个或多个普通件后的 Sp 快照；失败候选不会改变布局。
      */
     private BoardStateSnapshot tryInsertCandidatesByRepacking(BoardStateSnapshot original,
                                                               int[] freeBoxes,
-                                                              boolean[] allowedTypes,
-                                                              int remainingBoardCount,
-                                                              long deadlineMillis) {
+                                                              int[] candidateOrder,
+                                                              long deadlineMillis,
+                                                              InsertionStatistics stats) {
         BoardStateSnapshot currentBoard = original;
-        Set<Integer> rejectedTypeIndexes = new HashSet<>();
-
-        while (PackingDeadline.nowMillis() < deadlineMillis) {
-            CandidateItem candidate = nextCandidateItem(freeBoxes, allowedTypes, rejectedTypeIndexes);
-            if (candidate == null) {
-                break;
+        // 成功后继续同类型下一副本，失败后换类型，保持原顺序而不再重扫失败前缀。
+        for (int type : candidateOrder) {
+            while (freeBoxes[type] > 0 && PackingDeadline.nowMillis() < deadlineMillis) {
+                Box candidate = inst.boxes[type];
+                stats.candidateAttempts++;
+                if (!passesCandidateAreaBound(currentBoard, candidate)) {
+                    stats.areaRejections++;
+                    break;
+                }
+                stats.directAttempts++;
+                long start = PackingDeadline.nowMillis();
+                BoardStateSnapshot updated = tryDirectInsertion(currentBoard, candidate, deadlineMillis);
+                stats.directTimeMs += Math.max(0L, PackingDeadline.nowMillis() - start);
+                if (updated != null) {
+                    stats.directSuccesses++;
+                } else if (PackingDeadline.nowMillis() < deadlineMillis) {
+                    stats.repackAttempts++;
+                    start = PackingDeadline.nowMillis();
+                    updated = repackBoardWithCandidate(currentBoard, candidate, deadlineMillis);
+                    stats.repackTimeMs += Math.max(0L, PackingDeadline.nowMillis() - start);
+                    if (updated != null) stats.repackSuccesses++;
+                }
+                if (updated == null) break;
+                currentBoard = updated;
+                freeBoxes[type]--;
             }
-
-            if (!passesCandidateAreaBound(currentBoard, candidate.box())) {
-                rejectedTypeIndexes.add(candidate.typeIndex());
-                continue;
-            }
-
-            // 插入阶段仅共享全局截止时间，不再另设候选五秒上限或均分时间片。
-            long candidateDeadline = deadlineMillis;
-            BoardStateSnapshot repackedBoard = repackBoardWithCandidate(
-                    currentBoard, candidate.box(), candidateDeadline);
-            if (repackedBoard == null) {
-                // 本候选已经在当前 Sp 的完整重排中失败；继续测试下一个普通件类型。
-                rejectedTypeIndexes.add(candidate.typeIndex());
-                continue;
-            }
-
-            currentBoard = repackedBoard;
-            freeBoxes[candidate.typeIndex()]--;
-            // 同一种普通件仍可能有多个副本。已成功一次后允许继续测试下一副本；
-            // 先前失败的其他类型仍保持跳过，避免对同一布局反复做无效验证。
+            if (PackingDeadline.nowMillis() >= deadlineMillis) break;
         }
         return currentBoard;
     }
 
-    /**
-     * 从当前剩余普通件中选出下一个待尝试的物品类型。
-     *
-     * <p>候选顺序沿用原插入阶段的面积与综合尺寸评分排序；同一类型的不同旋转只代表
-     * 同一个物品，因为整体重排时会重新枚举该物品全部允许方向。</p>
-     *
-     * @param freeBoxes 各工件类型当前尚未使用的数量。
-     * @param allowedTypes 普通件类型允许掩码。
-     * @param rejectedTypeIndexes 当前 Sp 已完整重排失败、无需再次测试的类型下标集合。
-     * @return 下一个普通件候选；没有可测试物品时返回 {@code null}。
-     */
-    private CandidateItem nextCandidateItem(int[] freeBoxes,
-                                            boolean[] allowedTypes,
-                                            Set<Integer> rejectedTypeIndexes) {
-        GeneralBlock[] candidateBlocks = new BlockGenerator(inst).generateSingleBlock(true, allowedTypes);
-        sortInsertionBlocksByPriorityScore(candidateBlocks);
-        Set<Integer> inspectedTypeIndexes = new HashSet<>();
-        for (GeneralBlock block : candidateBlocks) {
-            if (block.component == null || block.component.length != 1 || block.cuboid.isEmpty()) {
-                continue;
+    /** 固定既有坐标的快速填空；仅使用物品允许方向，并复核新件的边界和不重叠。 */
+    BoardStateSnapshot tryDirectInsertion(BoardStateSnapshot board, Box candidate, long deadlineMillis) {
+        List<Space> spaces = new ArrayList<>(board.getRemainingSpaces());
+        spaces.sort(SpaceComparator.getSpaceComparator(inst, 1));
+        List<PlacedCuboid> existing = board.getPlacedCuboids();
+        for (Space space : spaces) {
+            space.cornerDistance(inst.length, inst.width);
+            for (int orientation = 0; orientation < candidate.variation.length; orientation++) {
+                if (PackingDeadline.nowMillis() >= deadlineMillis) return null;
+                int length = candidate.variation[orientation][1], width = candidate.variation[orientation][0];
+                if (length <= 0 || width <= 0 || length > space.length() || width > space.width()) continue;
+                int x = space.cornerId == 1 || space.cornerId == 2 ? space.x2 - length : space.x1;
+                int y = space.cornerId == 2 || space.cornerId == 3 ? space.y2 - width : space.y1;
+                if (x < 0 || y < 0 || (long) x + length > inst.length || (long) y + width > inst.width) continue;
+                boolean overlaps = false;
+                for (PlacedCuboid placed : existing) {
+                    overlaps |= x < placed.x + placed.length && placed.x < x + length
+                            && y < placed.y + placed.width && placed.y < y + width;
+                }
+                if (overlaps) continue;
+                List<PlacedCuboid> placements = new ArrayList<>(existing);
+                placements.add(new PlacedCuboid(x, y, length, width, candidate, orientation));
+                return new BoardStateSnapshot(placements,
+                        SpaceManager.calculateResidualSpaces(inst.length, inst.width, placements));
             }
-            int typeIndex = block.component[0];
-            if (!inspectedTypeIndexes.add(typeIndex)
-                    || rejectedTypeIndexes.contains(typeIndex)
-                    || typeIndex < 0
-                    || typeIndex >= freeBoxes.length
-                    || freeBoxes[typeIndex] <= 0) {
-                continue;
-            }
-            return new CandidateItem(typeIndex, inst.boxes[typeIndex]);
         }
         return null;
     }
@@ -602,11 +644,7 @@ public class BeamSearch {
         SpaceManager candidateSpaceManager = new SpaceManager(
                 SpaceComparator.getSpaceComparator(candidateInstance, 1));
         BeamSearch candidateSearch = new BeamSearch(candidateSpaceManager, candidateInstance);
-        int minContainerCount = (int) Math.max(0L,
-                (long) (candidateInstance.totalBoxVolume
-                        / Math.max(1L, (long) candidateInstance.length * candidateInstance.width)));
-        ExecutionResult candidateResult = candidateSearch.solveUntil(
-                candidateDeadlineMillis, minContainerCount);
+        ExecutionResult candidateResult = candidateSearch.solveSingleBoardUntil(candidateDeadlineMillis);
         if (!isCompleteSingleBoardRepack(candidateResult, temporaryBoxes.size())) {
             return null;
         }
@@ -647,15 +685,6 @@ public class BeamSearch {
             }
         }
         return result.solutions.get(0).getPlacedCuboid().size() == expectedPieceCount;
-    }
-
-    /**
-     * 表示一次候选整体重排待尝试的普通件类型。
-     *
-     * @param typeIndex 候选在混合实例 {@link Instance#boxes} 中的数组下标。
-     * @param box 该候选的规范 Box 对象；成功后用于扣减对应剩余数量。
-     */
-    private record CandidateItem(int typeIndex, Box box) {
     }
 
     private BoardStateSnapshot createBoardStateSnapshot(Solution solution) {

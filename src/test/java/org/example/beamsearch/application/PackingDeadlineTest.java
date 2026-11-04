@@ -236,6 +236,14 @@ class PackingDeadlineTest {
         return List.of(instance("1", "priority", 2, 60, 60), instance("0", "ordinary", 2, 90, 90));
     }
 
+    @Test
+    void ordinaryInitialReservationIsCappedByRemainingTimeAndDoesNotChangeTheGlobalLimit() {
+        assertEquals(20_000, PriorityFirstPacker.ordinaryInitialReserveMs(100_000, 10));
+        assertEquals(500, PriorityFirstPacker.ordinaryInitialReserveMs(500, 10));
+        assertEquals(0, PriorityFirstPacker.ordinaryInitialReserveMs(1000, 0));
+        assertEquals(1_000, PackingRuntimeConfig.initialBoardTimeMs());
+    }
+
     private static Instance instance(String color, String id, int count, int length, int width) {
         Container container = new Container(color, 100, 100, 0);
         HashMap<String, Container> containers = new HashMap<>();

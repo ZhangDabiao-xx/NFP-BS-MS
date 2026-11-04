@@ -238,6 +238,7 @@ public class LoadingTestRun {
         pwTotal.println("Actual average utilization (Uagv): "
                 + formatPercent(exeResult.actualAverageUtilization) + "%");
         writeSolveTiming(pwTotal, exeResult);
+        writeInsertionMonitoring(pwTotal, exeResult);
         writeStageLowerBound(pwTotal, "Priority", exeResult.priorityRepackStatistics);
         writeStageLowerBound(pwTotal, "Ordinary", exeResult.ordinaryRepackStatistics);
         if (exeResult.rectangleLowerBound != null) {
@@ -270,6 +271,7 @@ public class LoadingTestRun {
                 + ", 完整解=" + exeResult.complete + ", 超时阶段=" + exeResult.timeoutStage);
         // 控制台与 total.txt 使用完全相同的时间字段和秒单位。
         writeSolveTiming(new PrintWriter(System.out, true), exeResult);
+        writeInsertionMonitoring(new PrintWriter(System.out, true), exeResult);
         System.out.println("运行报告: " + runReportPath.toAbsolutePath());
         if (exeResult.rectangleLowerBound != null) {
             System.out.println("矩形案例下界: " + exeResult.rectangleLowerBound.lowerBound()
@@ -335,6 +337,19 @@ public class LoadingTestRun {
         writer.println(stage + " stage lower-bound calculation time: "
                 + formatSeconds(bound.elapsedNanos() / 1_000_000L) + "s");
         writer.println(stage + " stage lower bound reached: " + (statistics.boardCountAfter == bound.lowerBound()));
+    }
+
+
+    /** 插入专属统计不参与决策；所有时间沿用秒输出。 */
+    private static void writeInsertionMonitoring(PrintWriter writer, ExecutionResult result) {
+        var stats = result.insertionStatistics;
+        if (!stats.executed) return;
+        writer.println("Insertion stop reason: " + stats.stopReason);
+        writer.println("Insertion candidate pools built: " + stats.candidatePoolBuilds);
+        writer.println("Insertion candidate attempts: " + stats.candidateAttempts);
+        writer.println("Insertion direct/repack successes: " + stats.directSuccesses + "/" + stats.repackSuccesses);
+        writer.println("Insertion single-board repack attempts: " + stats.repackAttempts);
+        writer.println("Insertion reserved ordinary initial time: " + formatSeconds(stats.reservedOrdinaryInitialMs) + "s");
     }
 
     /** 将初始排样、全局优化、插入与总排样时间写入结果文件。 */

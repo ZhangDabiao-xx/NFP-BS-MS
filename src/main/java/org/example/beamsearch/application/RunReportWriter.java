@@ -72,6 +72,7 @@ public final class RunReportWriter {
         report.addProperty("status", result.timedOut ? "TIMEOUT" : "COMPLETED");
         report.addProperty("boardCountScope", result.complete ? "complete_solution" : "partial_layout");
         report.add("repackMonitoring", repackMonitoring(result));
+        report.add("insertionMonitoring", new GsonBuilder().create().toJsonTree(result.insertionStatistics.toReport()));
         report.add("verification", verification(result, inputWorkpieceCount, placedWorkpieceCount));
         if (result.rectangleLowerBound != null) {
             report.add("rectangleLowerBound", rectangleLowerBound(result));

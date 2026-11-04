@@ -9,7 +9,7 @@ import java.util.*;
 
 /**
  * 优先件构造/优化、普通件插入、普通件构造/优化共用一个案例截止时间。
- * 优先阶段配额按 NFP 拼接后的工件数量计算；插入和普通阶段仅受全局时间约束。
+ * 优先阶段配额按 NFP 拼接后的工件数量计算；插入为普通初排保留时间，全局截止不变。
  */
 public final class PriorityFirstPacker {
     private static final String PRIORITY_COLOR = "1";
@@ -79,6 +79,7 @@ public final class PriorityFirstPacker {
         ExecutionResult ordinaryBoards = null;
         RepackStatistics priorityStats = RepackStatistics.notRun("no_priority_workpieces");
         RepackStatistics ordinaryStats = RepackStatistics.notRun("no_remaining_ordinary_workpieces");
+        InsertionStatistics insertionStats = new InsertionStatistics();
 
         if (!priorityBoxes.isEmpty() && !budget.expired("priority_initial")) {
             Instance priorityInstance = new Instance(new ArrayList<>(priorityBoxes), container);
@@ -111,10 +112,22 @@ public final class PriorityFirstPacker {
             if (priorityBoards != null) {
                 long start = PackingDeadline.nowMillis();
                 System.out.println("Stage: ordinary_insertion");
+                long areaBound = ordinaryAreaLowerBound(allBoxes, container);
+                long remaining = Math.max(0L, budget.deadlineMillis() - start);
+                long reserve = ordinaryInitialReserveMs(remaining, areaBound);
+                long insertionDeadline = Math.max(start, budget.deadlineMillis() - reserve);
                 BeamSearch insertion = new BeamSearch(createSpaceManager(mixedInstance), mixedInstance);
                 priorityBoards = insertion.packIntoExistingBoardsUntil(priorityBoards.boardStates,
-                        ordinaryTypes, budget.deadlineMillis());
+                        ordinaryTypes, insertionDeadline);
+                insertionStats = priorityBoards.insertionStatistics;
+                insertionStats.reservedOrdinaryInitialMs = reserve;
+                insertionStats.ordinaryAreaLowerBound = areaBound;
                 times[2] = PackingDeadline.nowMillis() - start;
+                insertionStats.elapsedMs = times[2];
+                insertionStats.insertionLimitMs = Math.max(0L, insertionDeadline - start);
+                if (PackingDeadline.nowMillis() >= insertionDeadline && reserve > 0) {
+                    insertionStats.stopReason = "ordinary_initial_time_reserved";
+                }
                 budget.expired("ordinary_insertion");
             }
         }
@@ -145,8 +158,24 @@ public final class PriorityFirstPacker {
                 }
             }
         }
-        return finishResult(allBoxes, originalCounts, priorityBoards, ordinaryBoards, priorityStats,
+        ExecutionResult result = finishResult(allBoxes, originalCounts, priorityBoards, ordinaryBoards, priorityStats,
                 ordinaryStats, times, priorityQuota, budget);
+        result.insertionStatistics = insertionStats;
+        return result;
+    }
+
+    /** 面积下界只用于估计未来初排成本，不当作额外板数或完整解保证。 */
+    private static long ordinaryAreaLowerBound(List<Box> boxes, Container container) {
+        double area = 0;
+        for (Box box : boxes) if (!isPriorityBox(box)) area += box.volume * box.count;
+        return (long) Math.ceil(area / ((double) container.length * container.width));
+    }
+
+    static long ordinaryInitialReserveMs(long remainingMs, long areaBound) {
+        if (remainingMs <= 0 || areaBound <= 0) return 0;
+        double estimate = areaBound * (double) PackingRuntimeConfig.initialBoardTimeMs()
+                * PackingRuntimeConfig.ORDINARY_INITIAL_RESERVE_FACTOR;
+        return Math.min(remainingMs, (long) Math.ceil(estimate));
     }
 
     /** 配额按拼接后实际数量（Box.count），而不是类型数或原始多边形成员数计算。 */

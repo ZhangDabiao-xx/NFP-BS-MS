@@ -28,6 +28,8 @@ public class ExecutionResult {
     public long priorityOptimizeTimeMs;
     /** 向优先件板材插入普通件阶段实际耗时，单位为毫秒。 */
     public long ordinaryInsertionTimeMs;
+    /** 插入候选、快速填空、单板验证及软截止的独立监控。 */
+    public InsertionStatistics insertionStatistics = new InsertionStatistics();
     /** 普通件新板求解阶段实际耗时，单位为毫秒。 */
     public long ordinarySolveTimeMs;
     /** 普通件新板全局优化阶段实际耗时，单位为毫秒。 */
