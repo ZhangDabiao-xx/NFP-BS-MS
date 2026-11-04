@@ -22,7 +22,7 @@ AgentOptimizationApplication
 
 ## 基准启动入口
 
-`org.example.application.BaselinePackingApplication` 是 Maven 默认入口，也是唯一的基准入口。它不会读取或调用任何 Agent。
+`org.example.application.BaselinePackingApplication` 是 Maven 默认的完整混排入口。它不会读取或调用任何 Agent。混排的两个阶段也可通过下面的独立入口运行。
 
 ```powershell
 mvn exec:java
@@ -30,7 +30,47 @@ mvn exec:java '-Dexec.args="data/inputData2/Cabinet1.json"'
 mvn exec:java '-Dexec.args="data/inputData2/Cabinet1.json data/custom-nfp data/custom-packing"'
 ```
 
-输入可以是一个 JSON 案例或案例目录。传入三个参数时，第二、第三个参数分别是 NFP 与排样输出目录；桥接文件写入 `<packingOutputDirectory>/material/<案例名>/`。无参数或只传输入时，结果使用混排入口顶部的 `NFP_OUTPUT_DIRECTORY` 和 `PACKING_OUTPUT_DIRECTORY`，默认分别为 `data/irrectangle/test1_300s/NFP` 与 `data/irrectangle/test1_300s/Packing`；三个参数仍可覆盖输入、NFP 输出和排样输出。入口启动时打印实际绝对路径。
+输入可以是一个 JSON 案例或案例目录。传入三个参数时，第二、第三个参数分别是 NFP 与排样输出目录；桥接文件写入 `<packingOutputDirectory>/material/<案例名>/`。无参数或只传输入时，结果使用混排入口顶部的 `NFP_OUTPUT_DIRECTORY` 和 `PACKING_OUTPUT_DIRECTORY`；入口启动时打印实际绝对路径。
+
+## 混排分阶段运行与消融实验
+
+三个入口共用 `PackingPipeline` 的阶段方法。`RectanglePackingApplication` 仍是独立的 CLASSData 纯矩形入口，本次拆分不修改它及共享排样算法。
+
+| 入口（均在 `org.example.application`） | 执行内容 | IDE 中的配置 |
+| --- | --- | --- |
+| `NfpOnlyApplication` | JSON → NFP TXT 与来源清单；不启动排样 | `INPUT_PATH`、`OUTPUT_DIRECTORY`、`SETTINGS` |
+| `MixedPackingOnlyApplication` | 已有 NFP + JSON → 矩形化 → 原有混排排样 | `INPUT_PATH`、`NFP_PATH`、`OUTPUT_DIRECTORY`、`PACKING_SECONDS`、统计开关 |
+| `BaselinePackingApplication` | 每个案例依次执行 NFP 和排样 | 保持现有配置与参数 |
+
+独立入口无参数时使用类顶部配置；命令行示例：
+
+```powershell
+# 1. 只生成一次 NFP，输出可供所有时间档复用
+mvn exec:java '-Dexec.mainClass=org.example.application.NfpOnlyApplication' '-Dexec.args=data/inputData3 data/mixed-experiments/nfp-baseline'
+
+# 2. 读取同一组 NFP，分别运行 60 秒、300 秒排样；最后一个秒数可省略
+mvn exec:java '-Dexec.mainClass=org.example.application.MixedPackingOnlyApplication' '-Dexec.args=data/inputData3 data/mixed-experiments/nfp-baseline data/mixed-experiments/packing-60s 60'
+mvn exec:java '-Dexec.mainClass=org.example.application.MixedPackingOnlyApplication' '-Dexec.args=data/inputData3 data/mixed-experiments/nfp-baseline data/mixed-experiments/packing-300s 300'
+
+# 3. 保持原有完整混排方式
+mvn exec:java '-Dexec.mainClass=org.example.application.BaselinePackingApplication' '-Dexec.args=data/inputData3 data/mixed-experiments/joint/NFP data/mixed-experiments/joint/Packing'
+```
+
+单案例时可把第一项改为 `data/inputData3/Cabinet1.json`，独立排样的第二项可为包含同名 TXT 的目录，也可直接指定一个 NFP TXT。目录输入只读取当前层的 JSON，按文件名排序；开始排样前整批检查 NFP 是否齐全。缺失时直接报错，不会重算。独立入口拒绝覆盖同名结果，请为每个方案、时间档和重复编号指定新输出目录；完整混排入口维持原有输出行为。NFP 输入目录与独立排样输出目录不能互相包含。
+
+每次新生成 NFP 会附带 `<案例名>.txt.stage.json`，记录原始 JSON 和 NFP 的 SHA-256、NFP 配置及生成时间。复用时核对哈希，修改了原始案例或 NFP 后必须在新目录重新生成来源清单。历史 TXT 没有清单时仍可读取，但会提示自行确认对应关系，并在结果中标为 `sourceManifestVerified=false`；这不构成几何或覆盖验证。
+
+每个排样结果目录增加 `stage-inputs.json`，记录案例、NFP、桥接板材与工件的哈希、实际预算、Java 版本和是否复用 NFP，便于核对控制变量。原有 `optimized.csv`、`polygons.json`、`total.txt` 和 `llm/run-report.json` 等文件继续输出。完整混排的 NFP 时间为本次实际生成耗时；独立排样的本次 NFP 耗时为零，历史生成时间保存在来源清单，不重复加到本次总时间中。哈希和来源记录在搜索预算外执行。
+
+固定 NFP 研究排样时，各组使用同一 JSON、同一 NFP 路径，仅调整独立排样入口的秒数或待研究算法；比较 `stage-inputs.json` 中输入哈希是否相同。固定排样研究 NFP 时，在 `NfpOnlyApplication.SETTINGS` 设置不同拼接方案（或修改其研究参数），输出到不同目录，再以相同排样程序版本、预算和统计开关分别运行。不要在比较组之间改变纯矩形入口或排样默认参数。秒数覆盖沿用既有预算接口，仅包围独立混排调用，结束或异常后恢复原值；同一 JVM 内应顺序运行，计时实验建议每次使用独立 JVM。
+
+独立排样的预算仍覆盖现有完整排样流程，包括下界预计算、初排、插入及优化；单板 1 秒上限、下界配额、普通初排预留策略和固定随机种子均沿用当前实现。可选收敛文件写入 `<排样输出目录>/convergence/<案例名>/`。完整解与超时判定继续使用原报告；部分布局不能作为完整解参与板数比较。
+
+`SETTINGS` 沿用路由现有语义：`LARGE_SCALE` 使用其中的搜索资源参数，`LEGACY` 继续使用原 `BatchBlockStitcher` 的配置，不会因为修改新路线束宽而改变旧路线。对旧路线做消融时应调整旧路线对应的研究参数，并保存程序版本。
+
+也可先 `mvn package`，再以 `java -cp target/JsonShapeVisualizer-1.0-SNAPSHOT.jar org.example.application.<入口类名> <参数>` 运行。JAR 的默认 `java -jar` 入口仍是完整混排。Maven 的 `exec.mainClass` 现在通过属性选择，默认值不变。
+
+拆分验证使用 `MixedPackingStagesTest`，覆盖不规则优先件与普通件的联合/拆分输入和布局一致性、哈希不匹配、整批缺失、历史结果兼容、预算恢复及禁止覆盖。2026-11-04 的独立进程验证输入为 `tmp/mixed-stages-smoke-20261104/sample.json`，输出为该目录下的 `NFP`、`split`、`joint-NFP` 和 `joint`；两种运行方式均设置 10 秒预算，NFP、桥接工件与最终布局哈希一致。该小案例用于验证入口衔接，不作为求解性能结论。
 
 ## 公平比较的全局排样计时
 
