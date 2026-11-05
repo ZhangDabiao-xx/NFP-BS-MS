@@ -25,12 +25,14 @@ public final class PriorityFirstPacker {
     /** 直接调用协调器时建立预算；LoadingTestRun 已建立预算时复用同一截止时间。 */
     public static ExecutionResult solveWithTotalTime(List<Instance> instances, long totalTimeMs) {
         try (PackingDeadline ignored = PackingDeadline.openIfAbsent(totalTimeMs)) {
-            return solveStages(instances, null);
+            return solveStages(instances, null, true);
         }
     }
 
     public static ExecutionResult solveRectangleWithTotalTime(List<Instance> instances, long totalTimeMs) {
-        return solveWithTotalTime(instances, totalTimeMs);
+        try (PackingDeadline ignored = PackingDeadline.openIfAbsent(totalTimeMs)) {
+            return solveStages(instances, null, false);
+        }
     }
 
     /** 下界计算由运行器放在共享计时作用域内；不再向排样预算外追加耗时。 */
@@ -41,14 +43,15 @@ public final class PriorityFirstPacker {
             throw new IllegalArgumentException("Rectangle-only packing requires a case lower bound and priority items.");
         }
         try (PackingDeadline ignored = PackingDeadline.openIfAbsent(totalTimeMs)) {
-            ExecutionResult result = solveStages(instances, bound.lowerBound());
+            ExecutionResult result = solveStages(instances, bound.lowerBound(), false);
             result.rectangleLowerBound = bound;
             return result;
         }
     }
 
     /** 每个阶段结束即检查全局到时；超时只整理现有合法布局，不再继续搜索或补排。 */
-    private static ExecutionResult solveStages(List<Instance> groupedInstances, Integer rectangleLowerBound) {
+    private static ExecutionResult solveStages(List<Instance> groupedInstances, Integer rectangleLowerBound,
+                                               boolean mixedOptimization) {
         PackingDeadline budget = PackingDeadline.current();
         if (groupedInstances == null || groupedInstances.isEmpty()) {
             return emptyResult();
@@ -122,9 +125,13 @@ public final class PriorityFirstPacker {
                         (priorityAllocationBound == null ? priorityStart : quotaStart) + priorityQuota);
                 long start = PackingDeadline.nowMillis();
                 System.out.println("Stage: priority_optimization");
-                priorityBoards = GlobalRepackOptimizer.optimizeUntil(priorityInstance, priorityBoards,
-                        priorityDeadline, rectangleLowerBound == null ? 0 : rectangleLowerBound,
-                        PackingConvergenceRecorder.PRIORITY);
+                // 按入口显式选择策略：混排即使只有优先件也走新调度，CLASSData仍走原优化器。
+                priorityBoards = mixedOptimization
+                        ? GlobalRepackOptimizer.optimizeMixedUntil(priorityInstance, priorityBoards,
+                                priorityDeadline, PackingConvergenceRecorder.PRIORITY)
+                        : GlobalRepackOptimizer.optimizeUntil(priorityInstance, priorityBoards,
+                                priorityDeadline, rectangleLowerBound == null ? 0 : rectangleLowerBound,
+                                PackingConvergenceRecorder.PRIORITY);
                 times[1] = PackingDeadline.nowMillis() - start;
                 priorityStats = priorityBoards.repackStatistics;
                 budget.expired("priority_optimization");
@@ -178,8 +185,11 @@ public final class PriorityFirstPacker {
                     requireAllWorkpiecesPlaced(ordinaryBoards, ordinaryInstance, "ordinary packing");
                     start = PackingDeadline.nowMillis();
                     System.out.println("Stage: ordinary_optimization");
-                    ordinaryBoards = GlobalRepackOptimizer.optimizeUntil(ordinaryInstance, ordinaryBoards,
-                            budget.deadlineMillis(), 0, PackingConvergenceRecorder.ORDINARY);
+                    ordinaryBoards = mixedOptimization
+                            ? GlobalRepackOptimizer.optimizeMixedUntil(ordinaryInstance, ordinaryBoards,
+                                    budget.deadlineMillis(), PackingConvergenceRecorder.ORDINARY)
+                            : GlobalRepackOptimizer.optimizeUntil(ordinaryInstance, ordinaryBoards,
+                                    budget.deadlineMillis(), 0, PackingConvergenceRecorder.ORDINARY);
                     times[4] = PackingDeadline.nowMillis() - start;
                     ordinaryStats = ordinaryBoards.repackStatistics;
                     budget.expired("ordinary_optimization");

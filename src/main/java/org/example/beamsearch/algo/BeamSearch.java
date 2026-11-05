@@ -1258,6 +1258,13 @@ public class BeamSearch {
         return executionResult;
     }
 
+    /** 混排专用调度与原 ImproveByRepack 并存；局部几何求解及验证复用原实现。 */
+    public ExecutionResult improveMixedByRepack(ExecutionResult result, Random random,
+                                                PackingConvergenceRecorder.Stage progress, long deadlineMillis) {
+        lastRepackStatistics = new RepackStatistics();
+        return new MixedRepackSearch(this, inst, random, progress, lastRepackStatistics).solve(result, deadlineMillis);
+    }
+
     /** 默认仍使用原 Beam 求解；独立入口便于验证事务提交和邻域切换。 */
     ExecutionResult solveRepackCandidate(Instance instance, int receivers, boolean decNode, long deadlineMillis) {
         return multipSolve(instance, receivers, decNode, deadlineMillis);
@@ -1319,7 +1326,7 @@ public class BeamSearch {
     }
 
     /** 局部物理物品逐一守恒，避免只比较面积而遗漏、重复工件或接纳非法布局。 */
-    private static boolean validLocalResult(Instance instance, ExecutionResult result, int boardCount) {
+    static boolean validLocalResult(Instance instance, ExecutionResult result, int boardCount) {
         if (result == null || result.solutions.size() != boardCount || result.unplacedBoxes == null) {
             return false;
         }

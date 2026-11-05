@@ -46,6 +46,8 @@ class RectanglePackingApplicationTest {
         assertTrue(log.contains("Initial-packing policy"));
         assertTrue(log.contains("shared global deadline; per-board search budget=1.000s"));
         JsonObject report = readReport(caseOutput);
+        assertEquals("legacy_sweep_vns", report.getAsJsonObject("repackMonitoring")
+                .getAsJsonObject("priority").get("searchPolicy").getAsString());
         assertEquals(1, report.getAsJsonObject("rectangleLowerBound").get("lowerBound").getAsInt());
         assertTrue(report.getAsJsonObject("rectangleLowerBound").get("allowRotation").getAsBoolean());
         assertFalse(report.getAsJsonObject("repackMonitoring").getAsJsonObject("priority")

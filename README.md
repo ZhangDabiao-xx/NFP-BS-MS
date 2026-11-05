@@ -94,6 +94,22 @@ mvn exec:java '-Dexec.mainClass=org.example.application.BaselinePackingApplicati
 
 下界配额对照使用同一脚本加 `--families industrial --seconds 300`，结果单独写入 `data/verification/quota-lower-bound-300s-20261104`，不覆盖前次600秒插入实验。运行 `summarize_insertion.py <结果目录> --comparison allocation` 独立检查几何、数量和方向并汇总。`run-report.json` 的 `priorityTimeAllocation` 记录两个下界、配额比例和计算秒数，`timingSeconds.allocationLowerBounds` 单列预计算开销；`total.txt`与控制台同步输出。
 
+## 混排优化的提前变邻域调度
+
+混排的优先件优化、普通件新板优化显式调用 `GlobalRepackOptimizer.optimizeMixedUntil`，由独立的 `MixedRepackSearch` 调度原有局部 Beam 求解器。完整混排和 `MixedPackingOnlyApplication` 共用此路径。CLASSData入口及原 `GlobalRepackOptimizer.optimize/optimizeUntil`、`BeamSearch.ImproveByRepack` 保留原扫描轮数控制，不依据颜色、是否存在普通件或收敛统计开关推断策略。
+
+`MixedRepackConfig` 集中设置新调度参数，时间常量均以秒表示：
+
+- 停滞窗口为本优化阶段实际预算的5%，截断到0.5～5秒及剩余阶段预算；首次大邻域试探最迟目标为阶段预算的20%，每次局部尝试结束即检查，不等待完整扫描。连续两次有界扫描无改善也可触发扩张。
+- 每张移出板一次访问最多1.5秒且不超过阶段预算的5%；一/两接收板单次最多0.2秒，三接收板最多0.5秒，均再受移出板时间片和阶段截止约束。部分搬运不重置时间片，也不从头重扫全部组合。
+- 每次访问最多选择12张接收板，兼顾低利用率、残余空间尺寸匹配和随机探索；一/两接收板最多78个组合，三接收板最多抽样24个。尺寸匹配仅用于排序，不以“剩余总面积不能清空移出板”为由剪掉部分搬运候选。
+- 存在至少4张板时可试探三接收板邻域，即4→3减板。三接收板初始目标耗时份额30%，按完整解改善及无收益时间窗在15%～50%间调整，按实际尝试耗时调度，不按调用次数分配。
+- 按阶段板数、等效矩形板数保存历史最好完整解；局部搬运必须通过守恒、方向、边界、不重叠及残余单板重建检查后才整体提交。小于容差的改善可存档但不重置停滞时钟。达到20次无有效改善的有界扫描，或在大小邻域得到尝试后满足停滞时间与扫描条件，可提前返回最好解。
+
+`run-report.json` 的两阶段 `repackMonitoring.searchPolicy` 分别显示 `mixed_time_sliced_vns` 或 `legacy_sweep_vns`。混排另记录首次大邻域/减板秒数、时间片用尽次数、最大接收池、最好解改善次数、最好解恢复次数和最终大邻域目标份额；未发生的首次事件不输出对应字段。`total.txt`和控制台输出混排调度摘要，收敛CSV继续按完整事务提交采样。全局时间仍在 `PackingRuntimeConfig` 设置，初排每板1秒、下界比例配额、插入预留和NFP路线保持原配置。
+
+可继续使用上方独立排样命令对同一份NFP进行不同预算实验。候选顺序、局部截止和提前停止会改变布局，不能保证每例最终板数都改善；应比较首次减板时间、最好解轨迹及最终完整解目标，而非仅比较扩张次数。
+
 ## 大规模不规则物品的独立 NFP 路线
 
 `NfpRoutingConfig` 集中配置路线和新路线资源限制。默认 `AUTO`，原始物品中**几何非矩形数量严格大于 95** 时采用新路线，未超过时调用原 `BatchBlockStitcher.stitchCase`。该统计不含规则矩形，也不是拼接后的块数。原十二个工业案例均未超过阈值；直接调用 `BatchBlockStitcher` 仍执行原算法，纯矩形入口不经过此分流，Agent 不会因分流启用。

@@ -239,6 +239,8 @@ public class LoadingTestRun {
                 + formatPercent(exeResult.actualAverageUtilization) + "%");
         writeSolveTiming(pwTotal, exeResult);
         writeInsertionMonitoring(pwTotal, exeResult);
+        writeMixedRepackMonitoring(pwTotal, "Priority", exeResult.priorityRepackStatistics);
+        writeMixedRepackMonitoring(pwTotal, "Ordinary", exeResult.ordinaryRepackStatistics);
         writeStageLowerBound(pwTotal, "Priority", exeResult.priorityRepackStatistics);
         writeStageLowerBound(pwTotal, "Ordinary", exeResult.ordinaryRepackStatistics);
         if (exeResult.rectangleLowerBound != null) {
@@ -272,6 +274,8 @@ public class LoadingTestRun {
         // 控制台与 total.txt 使用完全相同的时间字段和秒单位。
         writeSolveTiming(new PrintWriter(System.out, true), exeResult);
         writeInsertionMonitoring(new PrintWriter(System.out, true), exeResult);
+        writeMixedRepackMonitoring(new PrintWriter(System.out, true), "Priority", exeResult.priorityRepackStatistics);
+        writeMixedRepackMonitoring(new PrintWriter(System.out, true), "Ordinary", exeResult.ordinaryRepackStatistics);
         System.out.println("运行报告: " + runReportPath.toAbsolutePath());
         if (exeResult.rectangleLowerBound != null) {
             System.out.println("矩形案例下界: " + exeResult.rectangleLowerBound.lowerBound()
@@ -339,6 +343,20 @@ public class LoadingTestRun {
         writer.println(stage + " stage lower bound reached: " + (statistics.boardCountAfter == bound.lowerBound()));
     }
 
+
+    /** 混排调度监控同步进入total和控制台；不为纯矩形增加调度输出。 */
+    private static void writeMixedRepackMonitoring(PrintWriter writer, String stage, RepackStatistics stats) {
+        if (!stats.mixedAdaptive) return;
+        writer.println(stage + " optimization policy: mixed_time_sliced_vns");
+        writer.println(stage + " optimization stop reason: " + stats.stopReason);
+        writer.println(stage + " first large-neighborhood time: " + (stats.firstLargeNeighborhoodTimeMs < 0
+                ? "NA (not attempted)" : formatSeconds(stats.firstLargeNeighborhoodTimeMs) + "s"));
+        writer.println(stage + " first board-reduction time: " + (stats.firstBoardReductionTimeMs < 0
+                ? "NA (not reduced)" : formatSeconds(stats.firstBoardReductionTimeMs) + "s"));
+        writer.println(stage + " donor slice expirations: " + stats.donorSliceExpirations);
+        writer.println(stage + " largest receiver pool: " + stats.largestReceiverPool);
+        writer.println(stage + " best complete improvements: " + stats.bestCompleteImprovements);
+    }
 
     /** 插入专属统计不参与决策；所有时间沿用秒输出。 */
     private static void writeInsertionMonitoring(PrintWriter writer, ExecutionResult result) {

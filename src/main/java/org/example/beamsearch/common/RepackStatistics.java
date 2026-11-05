@@ -55,6 +55,16 @@ public final class RepackStatistics {
     public long rejectedPartialTransfers;
     /** 是否因达到本阶段时间上限退出。 */
     public boolean timeLimitReached;
+    /** 以下仅由混排新调度器填写；原纯矩形统计及搜索逻辑保留。 */
+    public boolean mixedAdaptive;
+    public long firstLargeNeighborhoodTimeMs = -1;
+    public long firstBoardReductionTimeMs = -1;
+    public long lastBestImprovementTimeMs;
+    public long donorSliceExpirations;
+    public long bestCompleteImprovements;
+    public long incumbentRestorations;
+    public int largestReceiverPool;
+    public double finalLargeTimeShare;
 
     /** 创建一个明确标识为未执行的统计对象。 */
     public static RepackStatistics notRun(String reason) {

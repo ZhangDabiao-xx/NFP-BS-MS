@@ -11,6 +11,31 @@ import static org.example.beamsearch.application.StageLowerBoundCalculatorTest.i
 
 class MixedStageLowerBoundTest {
     @Test
+    void explicitMixedEntryUsesNewScheduleButRectangleAndLegacyOptimizerKeepTheirRoute() {
+        ExecutionResult mixed = PriorityFirstPacker.solveWithTotalTime(
+                List.of(instance(box("priority-only-mixed", 4, 10, 10, false))), 1000);
+        assertTrue(mixed.priorityRepackStatistics.mixedAdaptive);
+        assertTrue(mixed.priorityRepackStatistics.tripleRepackAttempts > 0);
+
+        ExecutionResult rectangle = PriorityFirstPacker.solveRectangleWithTotalTime(
+                List.of(instance(box("rectangle", 4, 10, 10, false))), 1000);
+        assertFalse(rectangle.priorityRepackStatistics.mixedAdaptive);
+
+        Instance single = instance(box("legacy", 4, 10, 10, false));
+        ExecutionResult seed = new ExecutionResult();
+        for (int i = 0; i < 4; i++) {
+            Solution board = new Solution(single);
+            board.add(new PlacedCuboid(0, 0, 100, 100, single.boxes[0], 0));
+            seed.solutions.add(board);
+        }
+        seed.solution = seed.solutions.get(3);
+        seed.setAvgUtilization();
+        ExecutionResult legacy = GlobalRepackOptimizer.optimize(single, seed, 1000);
+        assertFalse(legacy.repackStatistics.mixedAdaptive);
+        assertEquals(0, legacy.repackStatistics.neighborhoodExpansions);
+    }
+
+    @Test
     void priorityOptimizationRunsAtTheAreaBoundAndPreservesRotationRules() {
         // 优先件已经占满两板，仍应进入优化；普通件独立排样以隔离插入预算设置。
         Box priority = box("priority-block", 2, 10, 10, false);

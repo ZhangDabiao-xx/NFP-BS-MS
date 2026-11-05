@@ -189,6 +189,20 @@ public final class RunReportWriter {
         report.addProperty("committedPartialTransfers", nonNegative(value.committedPartialTransfers));
         report.addProperty("rejectedPartialTransfers", nonNegative(value.rejectedPartialTransfers));
         report.addProperty("timeLimitReached", value.timeLimitReached);
+        report.addProperty("searchPolicy", value.mixedAdaptive ? "mixed_time_sliced_vns" : "legacy_sweep_vns");
+        if (value.mixedAdaptive) {
+            // 未发生的事件为null，由当前Gson配置省略；不能把0秒误解释为已扩张/减板。
+            report.addProperty("firstLargeNeighborhoodTimeSeconds", value.firstLargeNeighborhoodTimeMs < 0
+                    ? null : seconds(value.firstLargeNeighborhoodTimeMs));
+            report.addProperty("firstBoardReductionTimeSeconds", value.firstBoardReductionTimeMs < 0
+                    ? null : seconds(value.firstBoardReductionTimeMs));
+            report.addProperty("lastBestImprovementTimeSeconds", seconds(value.lastBestImprovementTimeMs));
+            report.addProperty("donorSliceExpirations", value.donorSliceExpirations);
+            report.addProperty("bestCompleteImprovements", value.bestCompleteImprovements);
+            report.addProperty("incumbentRestorations", value.incumbentRestorations);
+            report.addProperty("largestReceiverPool", value.largestReceiverPool);
+            report.addProperty("finalLargeTimeShare", value.finalLargeTimeShare);
+        }
         if (value.stageLowerBound != null) {
             var bound = value.stageLowerBound;
             var calculation = bound.calculation();
