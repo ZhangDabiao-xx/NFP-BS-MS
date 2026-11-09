@@ -15,6 +15,8 @@ class MixedStageLowerBoundTest {
         ExecutionResult mixed = PriorityFirstPacker.solveWithTotalTime(
                 List.of(instance(box("priority-only-mixed", 4, 10, 10, false))), 1000);
         assertTrue(mixed.priorityRepackStatistics.mixedAdaptive);
+        assertFalse(mixed.priorityRepackStatistics.priorityBatchStopping,
+                "混排仅含优先件时没有后续普通阶段，不应启用成本让渡停止。");
         assertTrue(mixed.priorityRepackStatistics.tripleRepackAttempts > 0);
 
         ExecutionResult rectangle = PriorityFirstPacker.solveRectangleWithTotalTime(
@@ -47,6 +49,9 @@ class MixedStageLowerBoundTest {
         assertEquals(1, result.ordinaryBoardCount);
         assertEquals(4, pieceCount(result));
         assertNull(result.rectangleLowerBound);
+        assertEquals(MixedRepackConfig.ENABLE_PRIORITY_BATCH_STOP,
+                result.priorityRepackStatistics.priorityBatchStopping);
+        assertFalse(result.ordinaryRepackStatistics.priorityBatchStopping);
         assertOptimizationWithoutBound(result.priorityRepackStatistics);
         assertEquals("insufficient_boards", result.ordinaryRepackStatistics.stopReason);
         assertNull(result.ordinaryRepackStatistics.stageLowerBound);

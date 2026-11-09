@@ -75,18 +75,24 @@ public final class GlobalRepackOptimizer {
     /** 绝对截止时间覆盖规范化、重排和阶段整理，不因进入子方法重新分配预算。 */
     public static ExecutionResult optimizeUntil(Instance instance, ExecutionResult result,
                                                 long deadlineMillis, int lowerBound, String progressStage) {
-        return optimizeUntil(instance, result, deadlineMillis, lowerBound, progressStage, false);
+        return optimizeUntil(instance, result, deadlineMillis, lowerBound, progressStage, false, false);
     }
 
     /** 仅混排协调器显式调用；不借助统计开关、颜色或物品形状判断求解路线。 */
     public static ExecutionResult optimizeMixedUntil(Instance instance, ExecutionResult result,
                                                      long deadlineMillis, String progressStage) {
-        return optimizeUntil(instance, result, deadlineMillis, 0, progressStage, true);
+        return optimizeUntil(instance, result, deadlineMillis, 0, progressStage, true, false);
+    }
+
+    /** 只用于仍有普通件待排的混排优先阶段；提前退出后共享预算自动留给后续步骤。 */
+    public static ExecutionResult optimizeMixedPriorityUntil(Instance instance, ExecutionResult result,
+                                                             long deadlineMillis, String progressStage) {
+        return optimizeUntil(instance, result, deadlineMillis, 0, progressStage, true, true);
     }
 
     private static ExecutionResult optimizeUntil(Instance instance, ExecutionResult result,
                                                  long deadlineMillis, int lowerBound, String progressStage,
-                                                 boolean mixedOptimization) {
+                                                 boolean mixedOptimization, boolean priorityBatchStopping) {
         long timeLimitMs = Math.max(0L, deadlineMillis - PackingDeadline.nowMillis());
         if (lowerBound < 0) {
             throw new IllegalArgumentException("Lower bound must be nonnegative.");
@@ -98,6 +104,7 @@ public final class GlobalRepackOptimizer {
         long startNanos = System.nanoTime();
         RepackStatistics statistics = new RepackStatistics();
         statistics.mixedAdaptive = mixedOptimization;
+        statistics.priorityBatchStopping = priorityBatchStopping;
         statistics.requestedTimeLimitMs = Math.max(0L, timeLimitMs);
 
         // solve() 生成的 Box 通常已经是原对象，但重排过程中会使用 Box.copy()。
@@ -127,7 +134,7 @@ public final class GlobalRepackOptimizer {
 
             // 固定随机种子，保证同一输入下的重排顺序可复现。
             ExecutionResult optimized = mixedOptimization
-                    ? beamSearch.improveMixedByRepack(result, new Random(1L), progress, deadlineMillis)
+                    ? beamSearch.improveMixedByRepack(result, new Random(1L), progress, deadlineMillis, priorityBatchStopping)
                     : beamSearch.ImproveByRepack(
                     result,
                     repackTimeSeconds,

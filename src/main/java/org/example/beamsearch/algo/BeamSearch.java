@@ -21,33 +21,43 @@ public class BeamSearch {
      */
     private static final int MAX_NO_IMPROVEMENT_SWEEPS = 20;
 
-    /** 按本阶段初始板数决定是否允许扩张；后续部分搬运不重置无减板轮数。 */
+    /**
+     * 按本阶段初始板数决定是否允许扩张；后续部分搬运不重置无减板轮数。
+     */
     private static final int MIN_INITIAL_BOARDS_FOR_EXPANSION = 10;
     private static final int NO_REDUCTION_SWEEPS_BEFORE_EXPANSION = 2;
     private static final int BASE_RECEIVER_LIMIT = 2;
     private static final int EXPANDED_RECEIVER_LIMIT = 3;
-    /** 三板组合采用有界抽样，避免枚举所有三元组放大优化耗时。 */
+    /**
+     * 三板组合采用有界抽样，避免枚举所有三元组放大优化耗时。
+     */
     private static final int TRIPLE_RECEIVER_POOL_SIZE = 8;
     private static final int MAX_TRIPLE_CANDIDATES = 24;
     private static final long TRIPLE_REPACK_TIME_LIMIT_MS = 500;
 
-    /** 当前单板搜索截止时间；初排使用单板上限与全局截止时间中较早者。 */
+    /**
+     * 当前单板搜索截止时间；初排使用单板上限与全局截止时间中较早者。
+     */
     private long finishTime = 0;
-    /** 最近一次 ImproveByRepack 的只读监控结果。 */
+    /**
+     * 最近一次 ImproveByRepack 的只读监控结果。
+     */
     private RepackStatistics lastRepackStatistics = RepackStatistics.notRun("not_called");
 
     /**
      * 创建使用原有固定启发式候选排序的 Beam Search 求解器。
      *
      * @param spaceManager 初始板材空闲空间管理器。
-     * @param inst 当前待排样实例。
+     * @param inst         当前待排样实例。
      */
     public BeamSearch(SpaceManager spaceManager, Instance inst) {
         this.inst = inst;
         this.spaceManager = spaceManager;
     }
 
-    /** 返回最近一次全局重排的统计数据，供运行报告汇总使用。 */
+    /**
+     * 返回最近一次全局重排的统计数据，供运行报告汇总使用。
+     */
     public RepackStatistics getLastRepackStatistics() {
         return lastRepackStatistics;
     }
@@ -60,7 +70,7 @@ public class BeamSearch {
      * 方式被本次时间调度修改破坏。</p>
      *
      * @param timeLimit 本次求解允许使用的时间，单位为毫秒
-     * @param minCon 原有的最低装载约束参数
+     * @param minCon    原有的最低装载约束参数
      * @return 本次求解结果
      */
     public ExecutionResult solve(int timeLimit, int minCon) {
@@ -76,14 +86,16 @@ public class BeamSearch {
      * 当前全局剩余时间，从而让优先件求解或普通件求解不会越过总预算。</p>
      *
      * @param deadlineMillis 全局绝对截止时间，使用 PackingDeadline.nowMillis() 的时间基准
-     * @param minCon 原有的最低装载约束参数
+     * @param minCon         原有的最低装载约束参数
      * @return 截止时间前得到的本次求解结果
      */
     public ExecutionResult solveUntil(long deadlineMillis, int minCon) {
         return solveUntil(deadlineMillis, minCon, PackingRuntimeConfig.maxBeamWidth());
     }
 
-    /** 初排可沿用原有束宽上限，时间仍只由全局绝对截止时间决定。 */
+    /**
+     * 初排可沿用原有束宽上限，时间仍只由全局绝对截止时间决定。
+     */
     public ExecutionResult solveUntil(long deadlineMillis, int minCon, int maxBeamWidth) {
         return solveUntil(deadlineMillis, minCon, maxBeamWidth, Long.MAX_VALUE);
     }
@@ -93,7 +105,7 @@ public class BeamSearch {
      * 普通候选插入等旧入口不传单板限制，继续沿用它们的全局截止时间。
      */
     public ExecutionResult solveUntil(long deadlineMillis, int minCon, int maxBeamWidth,
-                                       long perBoardTimeMs) {
+                                      long perBoardTimeMs) {
         ExecutionResult exeResult = new ExecutionResult();
         int containerNum = 1;
         State endState = null;
@@ -177,13 +189,13 @@ public class BeamSearch {
      * 仍能继续排完。矩形、优先件、普通件和 NFP 组块的新板阶段共用本方法。</p>
      *
      * @param perBoardTimeMs 每张新板的 Beam Search 预算，单位为毫秒
-     * @param minCon 原有的最低装载约束参数
-     * @param maxBeamWidth 本次搜索可达到的最大 Beam 宽度
+     * @param minCon         原有的最低装载约束参数
+     * @param maxBeamWidth   本次搜索可达到的最大 Beam 宽度
      * @return 完整排样结果；不可放入任何板材的输入会明确失败，而不会生成空板循环
      */
     public ExecutionResult solveWithPerBoardTimeLimit(long perBoardTimeMs,
-                                                       int minCon,
-                                                       int maxBeamWidth) {
+                                                      int minCon,
+                                                      int maxBeamWidth) {
         ExecutionResult exeResult = new ExecutionResult();
         int containerNum = 1;
         State endState = null;
@@ -235,12 +247,16 @@ public class BeamSearch {
         return exeResult;
     }
 
-    /** 将毫秒预算安全地收敛到 searchOneBoard 使用的 int 范围。 */
+    /**
+     * 将毫秒预算安全地收敛到 searchOneBoard 使用的 int 范围。
+     */
     private static int toPositiveIntMillis(long timeMs) {
         return (int) Math.min(Integer.MAX_VALUE, Math.max(1L, timeMs));
     }
 
-    /** 判断受限 Beam Search 是否至少成功放入了一件工件。 */
+    /**
+     * 判断受限 Beam Search 是否至少成功放入了一件工件。
+     */
     private static boolean hasPlacedWorkpiece(State initialState, State candidateState) {
         if (initialState == null || candidateState == null) {
             return false;
@@ -264,7 +280,9 @@ public class BeamSearch {
         return completeBoardGreedilyUntil(initialState, Long.MAX_VALUE);
     }
 
-    /** 截止后禁止通过无时限贪心兜底继续补排。 */
+    /**
+     * 截止后禁止通过无时限贪心兜底继续补排。
+     */
     private State completeBoardGreedilyUntil(State initialState, long deadlineMillis) {
         State state = initialState;
         while (state.hasFreeSpace() && PackingDeadline.nowMillis() < deadlineMillis) {
@@ -282,14 +300,14 @@ public class BeamSearch {
      * 也要把尚未处理的 seedBoard 原样复制到结果中。这样第三阶段可以
      * 正确继承 Sp，而不会因为超时丢失优先件板材。</p>
      *
-     * @param seedBoards 优先件阶段产生的板材快照
-     * @param allowedTypes 与 inst.boxes 对应的可继续排样类型
+     * @param seedBoards     优先件阶段产生的板材快照
+     * @param allowedTypes   与 inst.boxes 对应的可继续排样类型
      * @param deadlineMillis 插入绝对截止时间，使用 PackingDeadline.nowMillis() 的时间基准
      * @return 插入普通件后的板材结果
      */
     public ExecutionResult packIntoExistingBoardsUntil(List<BoardStateSnapshot> seedBoards,
-                                                        boolean[] allowedTypes,
-                                                        long deadlineMillis) {
+                                                       boolean[] allowedTypes,
+                                                       long deadlineMillis) {
         ExecutionResult result = new ExecutionResult();
         result.insertionStatistics.executed = true;
         if (seedBoards == null || seedBoards.isEmpty()) {
@@ -330,13 +348,17 @@ public class BeamSearch {
         return searchOneBoardUntil(initialState, timeLimit, minCon, volumeType, maxBeamWidth, Long.MAX_VALUE);
     }
 
-    /** 第一层扩展及其完成估计同样服从传入的绝对截止时间。 */
+    /**
+     * 第一层扩展及其完成估计同样服从传入的绝对截止时间。
+     */
     private State searchOneBoardUntil(State initialState, int timeLimit, int minCon, int volumeType,
                                       int maxBeamWidth, long deadlineMillis) {
         return searchOneBoardUntil(initialState, timeLimit, minCon, volumeType, maxBeamWidth, deadlineMillis, false);
     }
 
-    /** 插入可行性验证找到实际完整状态即可返回，常规初排沿用原搜索规则。 */
+    /**
+     * 插入可行性验证找到实际完整状态即可返回，常规初排沿用原搜索规则。
+     */
     private State searchOneBoardUntil(State initialState, int timeLimit, int minCon, int volumeType,
                                       int maxBeamWidth, long deadlineMillis, boolean requireComplete) {
         Node bestNode = new Node();
@@ -345,72 +367,75 @@ public class BeamSearch {
         finishTime = Math.min(deadlineMillis, startTime + Math.max(1, timeLimit));
 
         int availableBlockCount = initialState.availableBlocks.length;
+        //int width = 128;
         for (int width = 4;
              width <= maxBeamWidth && PackingDeadline.nowMillis() < finishTime;
              width <<= 1) {
-            if (width > availableBlockCount / 3 && width != 4 && minCon > 330) {
-                break;
-            }
+        if (width > availableBlockCount / 3 && width != 4 && minCon > 330) {
+            break;
+            //return bestNode.state == null ? bestPartialState : bestNode.state;
+        }
 
-            Queue<Node> newNodes = new LinkedList<>();
-            Node root = new Node();
-            root.state = initialState;
-            newNodes.add(root);
+        Queue<Node> newNodes = new LinkedList<>();
+        Node root = new Node();
+        root.state = initialState;
+        newNodes.add(root);
+
+        if (PackingDeadline.nowMillis() >= finishTime) {
+            break;
+            //return bestNode.state == null ? bestPartialState : bestNode.state;
+        }
+
+        while (!newNodes.isEmpty()) {
+            int limit = newNodes.size();
+            TreeSet<Node> offspring = new TreeSet<>();
 
             if (PackingDeadline.nowMillis() >= finishTime) {
                 break;
             }
 
-            while (!newNodes.isEmpty()) {
-                int limit = newNodes.size();
-                TreeSet<Node> offspring = new TreeSet<>();
-
+            for (int i = 0; i < limit; i++) {
                 if (PackingDeadline.nowMillis() >= finishTime) {
                     break;
                 }
 
-                for (int i = 0; i < limit; i++) {
-                    if (PackingDeadline.nowMillis() >= finishTime) {
-                        break;
-                    }
+                Node currentNode = newNodes.poll();
+                if (requireComplete && allPlaced(currentNode.state)) return currentNode.state;
+                ArrayList<Node> children = new ArrayList<>();
+                int childCount = currentNode.state.countPlacedBlock() == 0
+                        ? width * width
+                        : width;
 
-                    Node currentNode = newNodes.poll();
-                    if (requireComplete && allPlaced(currentNode.state)) return currentNode.state;
-                    ArrayList<Node> children = new ArrayList<>();
-                    int childCount = currentNode.state.countPlacedBlock() == 0
-                            ? width * width
-                            : width;
+                blockSearch(currentNode.state, childCount, children, volumeType, finishTime);
 
-                    blockSearch(currentNode.state, childCount, children, volumeType, finishTime);
-
-                    if (currentNode.state.getPackedVolume() > bestPartialState.getPackedVolume()) {
-                        bestPartialState = currentNode.state;
-                    }
-                    if (children.isEmpty() && PackingDeadline.nowMillis() < finishTime) {
-                        if (currentNode.score >= bestNode.score) {
-                            bestNode = currentNode;
-                        }
-                    } else {
-                        for (Node child : children) {
-                            // 贪心估分不等于实际完整放置，提前成功必须检查真实剩余数量。
-                            if (requireComplete && allPlaced(child.state)) return child.state;
-                            // 截止前已产生的部分放置仍是合法解，不能因尚未到叶节点而丢失。
-                            if (child.state.getPackedVolume() > bestPartialState.getPackedVolume()) {
-                                bestPartialState = child.state;
-                            }
-                            update(offspring, width, child);
-                        }
-                    }
+                if (currentNode.state.getPackedVolume() > bestPartialState.getPackedVolume()) {
+                    bestPartialState = currentNode.state;
                 }
-
-                for (Node node : offspring) {
-                    newNodes.add(node);
-                }
-
-                if (PackingDeadline.nowMillis() >= finishTime) {
-                    break;
+                if (children.isEmpty() && PackingDeadline.nowMillis() < finishTime) {
+                    if (currentNode.score >= bestNode.score) {
+                        bestNode = currentNode;
+                    }
+                } else {
+                    for (Node child : children) {
+                        // 贪心估分不等于实际完整放置，提前成功必须检查真实剩余数量。
+                        if (requireComplete && allPlaced(child.state)) return child.state;
+                        // 截止前已产生的部分放置仍是合法解，不能因尚未到叶节点而丢失。
+                        if (child.state.getPackedVolume() > bestPartialState.getPackedVolume()) {
+                            bestPartialState = child.state;
+                        }
+                        update(offspring, width, child);
+                    }
                 }
             }
+
+            for (Node node : offspring) {
+                newNodes.add(node);
+            }
+
+            if (PackingDeadline.nowMillis() >= finishTime) {
+                break;
+            }
+        }
 
             if (width >= availableBlockCount
                     || width >= maxBeamWidth
@@ -428,7 +453,9 @@ public class BeamSearch {
         return true;
     }
 
-    /** 真正的单板验证：最多搜索一张板；剩余未放置时返回失败，不再构造第二张板。 */
+    /**
+     * 真正的单板验证：最多搜索一张板；剩余未放置时返回失败，不再构造第二张板。
+     */
     public ExecutionResult solveSingleBoardUntil(long deadlineMillis) {
         ExecutionResult result = new ExecutionResult();
         if (PackingDeadline.nowMillis() >= deadlineMillis) {
@@ -458,14 +485,14 @@ public class BeamSearch {
      * 未超过时，把该 Sp 内所有优先件、已插入普通件及候选件一起重新进行单板排样。
      * 仅当全部工件重新装入同一张板材时，才提交新布局并扣减该普通件数量。</p>
      *
-     * @param seedBoards 优先件阶段输出的 Sp 板材快照；其中可能已含此前成功插入的普通件。
-     * @param allowedTypes 与 {@link #inst} 工件类型一一对应的普通件允许掩码。
+     * @param seedBoards     优先件阶段输出的 Sp 板材快照；其中可能已含此前成功插入的普通件。
+     * @param allowedTypes   与 {@link #inst} 工件类型一一对应的普通件允许掩码。
      * @param deadlineMillis 当前案例排样的全局绝对截止时间，单位为毫秒。
      * @return 插入成功后的 Sp 布局及仍未插入的普通件数量。
      */
     private ExecutionResult packByCandidateItemRepacking(List<BoardStateSnapshot> seedBoards,
-                                                          boolean[] allowedTypes,
-                                                          long deadlineMillis) {
+                                                         boolean[] allowedTypes,
+                                                         long deadlineMillis) {
         ExecutionResult result = new ExecutionResult();
         int[] freeBoxes = initialFreeBoxes(allowedTypes);
         List<BoardStateSnapshot> remainingBoards = new ArrayList<>(seedBoards);
@@ -518,8 +545,8 @@ public class BeamSearch {
     /**
      * 在一张指定 Sp 中按普通件优先级逐件执行“面积筛选—整体重排—提交或拒绝”。
      *
-     * @param original 当前选定的 Sp 板材快照。
-     * @param freeBoxes 混合实例中每种普通件尚未使用的数量；成功时会原地扣减。
+     * @param original       当前选定的 Sp 板材快照。
+     * @param freeBoxes      混合实例中每种普通件尚未使用的数量；成功时会原地扣减。
      * @param candidateOrder 本阶段一次性计算的类型顺序。
      * @param deadlineMillis 当前案例排样的全局绝对截止时间，单位为毫秒。
      * @return 已提交零个或多个普通件后的 Sp 快照；失败候选不会改变布局。
@@ -561,7 +588,9 @@ public class BeamSearch {
         return currentBoard;
     }
 
-    /** 固定既有坐标的快速填空；仅使用物品允许方向，并复核新件的边界和不重叠。 */
+    /**
+     * 固定既有坐标的快速填空；仅使用物品允许方向，并复核新件的边界和不重叠。
+     */
     BoardStateSnapshot tryDirectInsertion(BoardStateSnapshot board, Box candidate, long deadlineMillis) {
         List<Space> spaces = new ArrayList<>(board.getRemainingSpaces());
         spaces.sort(SpaceComparator.getSpaceComparator(inst, 1));
@@ -593,7 +622,7 @@ public class BeamSearch {
     /**
      * 用当前 Sp 占用面积和候选普通件面积执行必要条件筛选。
      *
-     * @param board 当前 Sp 布局，包含优先件及此前成功插入的普通件。
+     * @param board     当前 Sp 布局，包含优先件及此前成功插入的普通件。
      * @param candidate 待尝试的一个普通件。
      * @return 两者矩形面积和不超过板材面积时返回 {@code true}；否则候选必定无法装入。
      */
@@ -612,14 +641,14 @@ public class BeamSearch {
     /**
      * 将一张 Sp 内全部现有工件与一个普通件重新执行单板 Beam Search 验证。
      *
-     * @param board 当前 Sp 快照，包含必须保留的优先件和已插入普通件。
-     * @param candidate 待插入的普通件；本方法只尝试一个物理副本。
+     * @param board                   当前 Sp 快照，包含必须保留的优先件和已插入普通件。
+     * @param candidate               待插入的普通件；本方法只尝试一个物理副本。
      * @param candidateDeadlineMillis 本次候选验证允许使用的绝对截止时间，单位为毫秒。
      * @return 全部工件确实装入同一张板材时返回重排后的快照；不能完整装入时返回 {@code null}。
      */
     private BoardStateSnapshot repackBoardWithCandidate(BoardStateSnapshot board,
-                                                         Box candidate,
-                                                         long candidateDeadlineMillis) {
+                                                        Box candidate,
+                                                        long candidateDeadlineMillis) {
         if (board == null || candidate == null || PackingDeadline.nowMillis() >= candidateDeadlineMillis) {
             return null;
         }
@@ -671,7 +700,7 @@ public class BeamSearch {
     /**
      * 判断候选整体重排是否确实只使用一张板材并放入了全部待验证工件。
      *
-     * @param result 单板候选验证的求解结果。
+     * @param result             单板候选验证的求解结果。
      * @param expectedPieceCount 当前 Sp 工件数加一个候选普通件后的应放置总数。
      * @return 仅一张板、没有未放工件且放置数量匹配时返回 {@code true}。
      */
@@ -725,7 +754,9 @@ public class BeamSearch {
         });
     }
 
-    /** 计算一个普通件方向的优先级分数，分数越大越优先尝试。 */
+    /**
+     * 计算一个普通件方向的优先级分数，分数越大越优先尝试。
+     */
     private double insertionPriorityScore(GeneralBlock block) {
         double normalizedLength = (double) block.length / inst.length;
         double normalizedWidth = (double) block.width / inst.width;
@@ -755,7 +786,9 @@ public class BeamSearch {
         return selectedIndex;
     }
 
-    /** 计算一张 Sp 中最大的矩形剩余空隙面积。 */
+    /**
+     * 计算一张 Sp 中最大的矩形剩余空隙面积。
+     */
     private double getLargestResidualSpaceArea(BoardStateSnapshot board) {
         double largestArea = 0;
         for (Space space : board.getRemainingSpaces()) {
@@ -799,9 +832,11 @@ public class BeamSearch {
         return multipSolve(newInst, containerNum, decNode, Long.MAX_VALUE);
     }
 
-    /** 截止时间覆盖内部 Beam 扩展；超时时返回已找到的合法部分布局。 */
+    /**
+     * 截止时间覆盖内部 Beam 扩展；超时时返回已找到的合法部分布局。
+     */
     private ExecutionResult multipSolve(Instance newInst, int containerNum, boolean decNode,
-                                      long deadlineMillis) {
+                                        long deadlineMillis) {
         ExecutionResult exeResult = new ExecutionResult();
 
         GeneralBlock[] allBlocks = new BlockGenerator(newInst).generateSingleBlock(false);
@@ -873,7 +908,7 @@ public class BeamSearch {
         }
         for (int i = 0; i < containerNum; i++) {
 
-                exeResult.solutions.add(bestNode.state.toSolution(i));
+            exeResult.solutions.add(bestNode.state.toSolution(i));
 
         }
 
@@ -906,19 +941,25 @@ public class BeamSearch {
         return ImproveByRepack(executionResult, maxTime, random, 0);
     }
 
-    /** 0 禁用下界停止；正数对应纯矩形整案例或混排当前阶段的矩形集合下界。 */
+    /**
+     * 0 禁用下界停止；正数对应纯矩形整案例或混排当前阶段的矩形集合下界。
+     */
     public ExecutionResult ImproveByRepack(ExecutionResult executionResult, double maxTime, Random random,
                                            int lowerBound) {
         return ImproveByRepack(executionResult, maxTime, random, lowerBound, null);
     }
 
-    /** 可选的只读收敛采样器；原有入口传 null，不分配采样数据或改变搜索行为。 */
+    /**
+     * 可选的只读收敛采样器；原有入口传 null，不分配采样数据或改变搜索行为。
+     */
     public ExecutionResult ImproveByRepack(ExecutionResult executionResult, double maxTime, Random random,
                                            int lowerBound, PackingConvergenceRecorder.Stage progress) {
         return ImproveByRepack(executionResult, maxTime, random, lowerBound, progress, Long.MAX_VALUE);
     }
 
-    /** 相对局部预算与绝对案例截止时间取较早者，避免状态整理后重新启动计时。 */
+    /**
+     * 相对局部预算与绝对案例截止时间取较早者，避免状态整理后重新启动计时。
+     */
     public ExecutionResult ImproveByRepack(ExecutionResult executionResult, double maxTime, Random random,
                                            int lowerBound, PackingConvergenceRecorder.Stage progress,
                                            long absoluteDeadlineMillis) {
@@ -1258,19 +1299,35 @@ public class BeamSearch {
         return executionResult;
     }
 
-    /** 混排专用调度与原 ImproveByRepack 并存；局部几何求解及验证复用原实现。 */
+    /**
+     * 混排专用调度与原 ImproveByRepack 并存；局部几何求解及验证复用原实现。
+     */
     public ExecutionResult improveMixedByRepack(ExecutionResult result, Random random,
                                                 PackingConvergenceRecorder.Stage progress, long deadlineMillis) {
-        lastRepackStatistics = new RepackStatistics();
-        return new MixedRepackSearch(this, inst, random, progress, lastRepackStatistics).solve(result, deadlineMillis);
+        return improveMixedByRepack(result, random, progress, deadlineMillis, false);
     }
 
-    /** 默认仍使用原 Beam 求解；独立入口便于验证事务提交和邻域切换。 */
+    /**
+     * 仅有后续普通件的混排优先阶段启用批次收益停止，普通优化沿用原混排调度。
+     */
+    public ExecutionResult improveMixedByRepack(ExecutionResult result, Random random,
+                                                PackingConvergenceRecorder.Stage progress, long deadlineMillis,
+                                                boolean priorityBatchStopping) {
+        lastRepackStatistics = new RepackStatistics();
+        return new MixedRepackSearch(this, inst, random, progress, lastRepackStatistics,
+                PackingDeadline::nowMillis, priorityBatchStopping).solve(result, deadlineMillis);
+    }
+
+    /**
+     * 默认仍使用原 Beam 求解；独立入口便于验证事务提交和邻域切换。
+     */
     ExecutionResult solveRepackCandidate(Instance instance, int receivers, boolean decNode, long deadlineMillis) {
         return multipSolve(instance, receivers, decNode, deadlineMillis);
     }
 
-    /** 只重建一张移出板，不允许退化为多板；失败或超时直接放弃这次部分搬运。 */
+    /**
+     * 只重建一张移出板，不允许退化为多板；失败或超时直接放弃这次部分搬运。
+     */
     ExecutionResult rebuildDonor(Instance instance, long deadlineMillis) {
         GeneralBlock[] blocks = new BlockGenerator(instance).generateSingleBlock(true);
         State state = State.createMultipleInitState(instance, spaceManager, blocks, 1);
@@ -1298,7 +1355,9 @@ public class BeamSearch {
         return copies;
     }
 
-    /** 一半候选来自低利用率板，一半随机抽样，兼顾空余面积和不同空间形状。 */
+    /**
+     * 一半候选来自低利用率板，一半随机抽样，兼顾空余面积和不同空间形状。
+     */
     private static ArrayList<int[]> tripleCandidates(List<Solution> boards, double maxUtilization, Random random) {
         ArrayList<Integer> eligible = new ArrayList<>();
         for (int i = 0; i < boards.size(); i++) {
@@ -1325,7 +1384,9 @@ public class BeamSearch {
         return new ArrayList<>(triples.subList(0, Math.min(MAX_TRIPLE_CANDIDATES, triples.size())));
     }
 
-    /** 局部物理物品逐一守恒，避免只比较面积而遗漏、重复工件或接纳非法布局。 */
+    /**
+     * 局部物理物品逐一守恒，避免只比较面积而遗漏、重复工件或接纳非法布局。
+     */
     static boolean validLocalResult(Instance instance, ExecutionResult result, int boardCount) {
         if (result == null || result.solutions.size() != boardCount || result.unplacedBoxes == null) {
             return false;
@@ -1385,7 +1446,9 @@ public class BeamSearch {
         return true;
     }
 
-    /** 统一将纳秒级监控时间转换为非负毫秒，不参与任何排样决策。 */
+    /**
+     * 统一将纳秒级监控时间转换为非负毫秒，不参与任何排样决策。
+     */
     private static long elapsedMillis(long startNanos) {
         return Math.max(0L, (System.nanoTime() - startNanos) / 1_000_000L);
     }
@@ -1464,9 +1527,9 @@ public class BeamSearch {
     /**
      * 按固定启发式扩展一个 Beam Search 状态。
      *
-     * @param state 当前待扩展状态。
-     * @param width 当前节点允许生成的最大子节点数量。
-     * @param child 下一层候选节点收集器。
+     * @param state      当前待扩展状态。
+     * @param width      当前节点允许生成的最大子节点数量。
+     * @param child      下一层候选节点收集器。
      * @param volumeType 完整度评估所使用的体积类型。
      */
     private void blockSearch(State state, int width, ArrayList<Node> child, int volumeType) {

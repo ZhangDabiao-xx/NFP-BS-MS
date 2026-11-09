@@ -65,6 +65,12 @@ public final class RepackStatistics {
     public long incumbentRestorations;
     public int largestReceiverPool;
     public double finalLargeTimeShare;
+    /** 优先阶段专用的批次停止监控；内部时间为毫秒，输出换算为秒。 */
+    public boolean priorityBatchStopping;
+    public long priorityBatchDurationMs;
+    public long priorityCompletedBatches;
+    public int priorityNoGainBatches;
+    public int priorityDistinctDonors;
 
     /** 创建一个明确标识为未执行的统计对象。 */
     public static RepackStatistics notRun(String reason) {

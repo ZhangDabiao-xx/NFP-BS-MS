@@ -12,6 +12,26 @@ import static org.junit.jupiter.api.Assertions.*;
 /** 注入局部解和时钟，验证早扩张、限时轮换、事务提交及最好完整解，而非依赖机器速度。 */
 class MixedRepackSearchTest {
     @Test
+    void priorityOnlyStopCanExitBeforeOneSweepWhileOrdinaryKeepsItsExistingPolicy() {
+        Instance instance = instance(200);
+        int[] counts = new int[50];
+        Arrays.fill(counts, 4);
+        Harness priority = new Harness(instance, Mode.STALL);
+        ExecutionResult result = new MixedRepackSearch(priority.search, instance, new Random(1), null,
+                priority.stats, priority.clock::get, true).solve(seed(instance, counts), 10000);
+        assertEquals("priority_no_gain_batches", priority.stats.stopReason);
+        assertEquals(0, priority.stats.noImprovementSweeps);
+        assertTrue(priority.stats.priorityNoGainBatches >= 3);
+        assertTrue(priority.stats.priorityDistinctDonors >= 3);
+        assertTrue(priority.stats.tripleRepackAttempts > 0);
+        assertComplete(result, 200);
+        Harness ordinary = new Harness(instance, Mode.STALL);
+        ordinary.run(seed(instance, counts));
+        assertFalse(ordinary.stats.priorityBatchStopping);
+        assertTrue(priority.clock.get() < ordinary.clock.get());
+    }
+
+    @Test
     void probesLargeNeighborhoodBeforeCompletingOneSweepAndRotatesDonors() {
         Instance instance = instance(200);
         int[] counts = new int[50];

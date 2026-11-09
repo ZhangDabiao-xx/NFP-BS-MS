@@ -22,7 +22,7 @@ public final class PackingRuntimeConfig {
     /** 动态 Beam Search 不限制最大宽度。 */
     public static final int DEFAULT_MAX_BEAM_WIDTH = Integer.MAX_VALUE;
     /** 保留原初排束宽上限；本次只统一计时，不改变该搜索宽度设置。 */
-    public static final int DEFAULT_INITIAL_MAX_BEAM_WIDTH = 128;
+    public static final int DEFAULT_INITIAL_MAX_BEAM_WIDTH = Integer.MAX_VALUE;
     private PackingRuntimeConfig() {
     }
 

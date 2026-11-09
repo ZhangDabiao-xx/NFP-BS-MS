@@ -127,8 +127,11 @@ public final class PriorityFirstPacker {
                 System.out.println("Stage: priority_optimization");
                 // 按入口显式选择策略：混排即使只有优先件也走新调度，CLASSData仍走原优化器。
                 priorityBoards = mixedOptimization
-                        ? GlobalRepackOptimizer.optimizeMixedUntil(priorityInstance, priorityBoards,
-                                priorityDeadline, PackingConvergenceRecorder.PRIORITY)
+                        ? (hasOrdinary && MixedRepackConfig.ENABLE_PRIORITY_BATCH_STOP
+                                ? GlobalRepackOptimizer.optimizeMixedPriorityUntil(priorityInstance, priorityBoards,
+                                        priorityDeadline, PackingConvergenceRecorder.PRIORITY)
+                                : GlobalRepackOptimizer.optimizeMixedUntil(priorityInstance, priorityBoards,
+                                        priorityDeadline, PackingConvergenceRecorder.PRIORITY))
                         : GlobalRepackOptimizer.optimizeUntil(priorityInstance, priorityBoards,
                                 priorityDeadline, rectangleLowerBound == null ? 0 : rectangleLowerBound,
                                 PackingConvergenceRecorder.PRIORITY);

@@ -202,6 +202,13 @@ public final class RunReportWriter {
             report.addProperty("incumbentRestorations", value.incumbentRestorations);
             report.addProperty("largestReceiverPool", value.largestReceiverPool);
             report.addProperty("finalLargeTimeShare", value.finalLargeTimeShare);
+            report.addProperty("priorityBatchStopping", value.priorityBatchStopping);
+            if (value.priorityBatchStopping) {
+                report.addProperty("priorityBatchDurationSeconds", seconds(value.priorityBatchDurationMs));
+                report.addProperty("priorityCompletedBatches", value.priorityCompletedBatches);
+                report.addProperty("priorityNoGainBatches", value.priorityNoGainBatches);
+                report.addProperty("priorityDistinctDonors", value.priorityDistinctDonors);
+            }
         }
         if (value.stageLowerBound != null) {
             var bound = value.stageLowerBound;

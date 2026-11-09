@@ -24,6 +24,17 @@ public final class MixedRepackConfig {
     public static final int MAX_STAGNANT_SWEEPS = 20;
     public static final double EARLY_STOP_BUDGET_FRACTION = 0.25;
 
+    /** 仅有后续普通件的优先优化启用；普通优化及纯矩形不读取这些停止参数。 */
+    /** 三案例配对实验出现优先板数退化，故默认关闭；设true可复现实验策略。 */
+    public static final boolean ENABLE_PRIORITY_BATCH_STOP = false;
+    public static final double PRIORITY_BATCH_BUDGET_FRACTION = 0.05;
+    public static final double PRIORITY_MIN_BATCH_SECONDS = 0.5;
+    public static final double PRIORITY_MAX_BATCH_SECONDS = 3.0;
+    public static final int PRIORITY_MAX_NO_GAIN_BATCHES = 3;
+    /** 等效矩形板数的累计改善至少达到此值才续期；微小改善仍保存在最好完整解中。 */
+    public static final double PRIORITY_SIGNIFICANT_EQUIVALENT_GAIN = 1e-3;
+    public static final int PRIORITY_MIN_DISTINCT_DONORS = 3;
+
     public static long milliseconds(double seconds) {
         return Math.max(1L, (long) (seconds * 1000));
     }

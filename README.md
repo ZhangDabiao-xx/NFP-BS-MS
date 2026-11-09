@@ -110,6 +110,12 @@ mvn exec:java '-Dexec.mainClass=org.example.application.BaselinePackingApplicati
 
 可继续使用上方独立排样命令对同一份NFP进行不同预算实验。候选顺序、局部截止和提前停止会改变布局，不能保证每例最终板数都改善；应比较首次减板时间、最好解轨迹及最终完整解目标，而非仅比较扩张次数。
 
+有后续普通件的优先优化可选择短批次收益停止，参数同样位于 `MixedRepackConfig`，开关 `ENABLE_PRIORITY_BATCH_STOP` 默认false。三案例配对实验发现明显加速但优先板数有退化，故保留为实验项，需显式设true才在完整混排及独立排样入口启用。批次为实际优先优化预算的5%，截断到0.5～3秒及实际预算；连续3批没有减少优先板数或累计改善至少 `1e-3` 张等效矩形板，就可提前返回。停止前必须访问至少3张不同移出板（不足3张时访问全部），并试探适用的小、大邻域；若尚未试探大邻域则先补一次有界试探。判断在局部尝试间执行，不等待完整扫描，微小改善仍保存在历史最好完整解中。减板后重新统计当前索引的覆盖，避免旧索引冒充新布局的探索。
+
+这一附加停止只由 `optimizeMixedPriorityUntil` 显式启用。普通件优化、无普通件的混排以及纯矩形均不启用；没有新增下界停止或更改优先配额。停止原因 `priority_no_gain_batches` 与全局超时区分，未用预算自然留给插入和普通件阶段。JSON、total和控制台记录批次秒数、连续无收益批次及移出板覆盖数。提前停止会放弃部分稍后减板的机会，不能仅凭运行更快认定整体更好。
+
+`benchmark_priority_stop.py` 使用 `data/testData` 三个案例，读取 `data/irrectangle2/300/test1_300s/Packing` 中的来源记录以复用准确NFP，并在新目录对两份冻结JAR分别重复3次、交替先后运行。`summarize_priority_stop.py` 汇总板数分布、配对结果、时间中位数和历史参考，独立检查数量、几何、方向及哈希。2026-11-05对照结果独立保存在 `data/verification/priority-stop-20261105`，不覆盖用户已有结果。
+
 ## 大规模不规则物品的独立 NFP 路线
 
 `NfpRoutingConfig` 集中配置路线和新路线资源限制。默认 `AUTO`，原始物品中**几何非矩形数量严格大于 95** 时采用新路线，未超过时调用原 `BatchBlockStitcher.stitchCase`。该统计不含规则矩形，也不是拼接后的块数。原十二个工业案例均未超过阈值；直接调用 `BatchBlockStitcher` 仍执行原算法，纯矩形入口不经过此分流，Agent 不会因分流启用。

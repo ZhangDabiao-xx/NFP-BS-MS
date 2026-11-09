@@ -31,6 +31,8 @@ final class MixedRepackSearch {
     private long shareWindowStart;
     private double largeCostAtWindowStart;
     private boolean largeImprovedInWindow;
+    private final boolean priorityBatchStopping;
+    private PriorityBatchStop priorityStop;
 
     MixedRepackSearch(BeamSearch search, Instance instance, Random random,
                       PackingConvergenceRecorder.Stage progress, RepackStatistics stats) {
@@ -40,12 +42,20 @@ final class MixedRepackSearch {
     /** 可注入时钟，使截止、轮换和扩张测试无需真实休眠。 */
     MixedRepackSearch(BeamSearch search, Instance instance, Random random,
                       PackingConvergenceRecorder.Stage progress, RepackStatistics stats, LongSupplier clock) {
+        this(search, instance, random, progress, stats, clock, false);
+    }
+
+    /** 优先专用停止必须由协调器显式启用，不根据颜色或是否开启统计推断。 */
+    MixedRepackSearch(BeamSearch search, Instance instance, Random random,
+                      PackingConvergenceRecorder.Stage progress, RepackStatistics stats, LongSupplier clock,
+                      boolean priorityBatchStopping) {
         this.search = search;
         this.instance = instance;
         this.random = random;
         this.progress = progress;
         this.stats = stats;
         this.clock = clock;
+        this.priorityBatchStopping = priorityBatchStopping;
     }
 
     ExecutionResult solve(ExecutionResult result, long requestedDeadline) {
@@ -69,6 +79,7 @@ final class MixedRepackSearch {
         working = new ArrayList<>(result.solutions);
         best = new ArrayList<>(working);
         bestEquivalent = significantEquivalent = equivalent(working);
+        if (priorityBatchStopping) priorityStop = new PriorityBatchStop(start, budget, best.size(), bestEquivalent, stats);
         lastBest = start;
         shareWindowStart = start;
         System.out.printf(Locale.ROOT,
@@ -89,6 +100,7 @@ final class MixedRepackSearch {
                 if (stop()) break;
                 stats.outerLoopIterations++;
                 stats.candidateBoardAttempts++;
+                if (priorityStop != null) priorityStop.visited(donor);
                 int countBefore = working.size();
                 visit(donor, result);
                 if (working.size() < countBefore) { reduced = true; break; }
@@ -140,7 +152,7 @@ final class MixedRepackSearch {
         while (!stop() && now() < sliceDeadline) {
             boolean enableLarge = working.size() >= 4 && (expanded || now() - lastBest >= stagnationMs
                     || (stats.firstLargeNeighborhoodTimeMs < 0 && now() - start >= firstProbeMs)
-                    || stats.noImprovementSweeps >= 2);
+                    || stats.noImprovementSweeps >= 2 || (priorityStop != null && priorityStop.stalled()));
             if (enableLarge && !expanded) {
                 expanded = true;
                 stats.neighborhoodExpansions++;
@@ -294,6 +306,15 @@ final class MixedRepackSearch {
             stats.timeLimitReached = true;
             stats.stopReason = "time_limit_reached";
             return true;
+        }
+        if (priorityStop != null) {
+            priorityStop.observe(now(), best.size(), bestEquivalent);
+            // 无收益批次足够且有最低探索覆盖即可退出，不再附加完整扫描轮数条件。
+            // 如果尚未试探大邻域，visit会先补一次有界试探，再在下次检查时决定退出。
+            if (priorityStop.canStop(working.size(), stats.pairRepackAttempts > 0, stats.tripleRepackAttempts > 0)) {
+                stats.stopReason = "priority_no_gain_batches";
+                return true;
+            }
         }
         // 只有有界扫描及大小邻域都已获得机会，才允许提前结束；不把小幅搬运当全局改善。
         boolean explored = working.size() < 4 || stats.tripleRepackAttempts > 0;

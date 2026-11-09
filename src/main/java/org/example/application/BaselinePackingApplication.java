@@ -14,7 +14,7 @@ import java.nio.file.Path;
 public final class BaselinePackingApplication {
 
     //运行次数
-    private static final int number = 10;
+    private static final int number = 1;
     /**
      * 收敛统计开关：只有设为 true 才采样和输出 CSV，不影响纯矩形入口。
      */
@@ -35,12 +35,13 @@ public final class BaselinePackingApplication {
         PackingConvergenceRecorder.Config statistics = new PackingConvergenceRecorder.Config(
                 ENABLE_CONVERGENCE_STATISTICS, CONVERGENCE_SAMPLE_INTERVAL_MS, CONVERGENCE_OUTPUT_DIRECTORY);
 
-        for (int i = 2; i < number; i++) {
-            Path DEFAULT_CASE_PATH = Path.of("data", "inputData3");
+        for (int i = 0; i < number; i++) {
+            System.out.println("第"+(i+1)+"次运行=======================================");
+            Path DEFAULT_CASE_PATH = Path.of("data", "ALClass");
             /* 默认 NFP 输出目录；无参数或只指定输入时使用，三个参数可显式覆盖。 */
-            Path NFP_OUTPUT_DIRECTORY = Path.of("data", "irrectangle2", "300", "test"+i+1+"_300s", "NPF");
+            Path NFP_OUTPUT_DIRECTORY = Path.of("data", "irrectangle2", "ALClass", "test"+(i+1)+"_600s", "NPF");
             /* 默认混排输出目录；桥接文件保存在其 material/<案例名>/ 子目录。 */
-            Path PACKING_OUTPUT_DIRECTORY = Path.of("data", "irrectangle2", "300", "test"+i+1+"300", "Packing");
+            Path PACKING_OUTPUT_DIRECTORY = Path.of("data", "irrectangle2", "ALClass", "test"+(i+1)+"_600s", "Packing");
             run(DEFAULT_CASE_PATH, NFP_OUTPUT_DIRECTORY, PACKING_OUTPUT_DIRECTORY, statistics);
         }
 

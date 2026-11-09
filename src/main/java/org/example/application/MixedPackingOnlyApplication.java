@@ -9,8 +9,8 @@ import java.nio.file.Path;
 /** 混排实验入口二：复用 NFP，只执行矩形化和排样；独立于 CLASSData 纯矩形入口。 */
 public final class MixedPackingOnlyApplication {
     private static final Path INPUT_PATH = Path.of("data", "inputData3");
-    private static final Path NFP_PATH = Path.of("data", "irrectangle2", "test_nfp");
-    private static final Path OUTPUT_DIRECTORY = Path.of("data", "irrectangle2", "test2_300", "Packing");
+    private static final Path NFP_PATH = Path.of("data", "irrectangle2", "beam_width","NPF");
+    private static final Path OUTPUT_DIRECTORY = Path.of("data", "irrectangle2", "beam_width", "128_300");
     /** null 沿用 PackingRuntimeConfig；可在 IDE 改成 60L、120L 等秒数。 */
     private static final Long PACKING_SECONDS = null;
     private static final boolean ENABLE_CONVERGENCE_STATISTICS = false;

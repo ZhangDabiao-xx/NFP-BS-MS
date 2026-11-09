@@ -356,6 +356,11 @@ public class LoadingTestRun {
         writer.println(stage + " donor slice expirations: " + stats.donorSliceExpirations);
         writer.println(stage + " largest receiver pool: " + stats.largestReceiverPool);
         writer.println(stage + " best complete improvements: " + stats.bestCompleteImprovements);
+        if (stats.priorityBatchStopping) {
+            writer.println(stage + " no-gain batch duration: " + formatSeconds(stats.priorityBatchDurationMs) + "s");
+            writer.println(stage + " consecutive no-gain batches: " + stats.priorityNoGainBatches);
+            writer.println(stage + " distinct donor boards explored: " + stats.priorityDistinctDonors);
+        }
     }
 
     /** 插入专属统计不参与决策；所有时间沿用秒输出。 */
