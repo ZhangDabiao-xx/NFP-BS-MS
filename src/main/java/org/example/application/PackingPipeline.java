@@ -124,7 +124,9 @@ public final class PackingPipeline {
         // 整批预检查，防止运行一部分后才发现案例缺失或输入不匹配。
         for (Path input : cases) {
             Path result = Files.isDirectory(nfpPath) ? nfpPath.resolve(caseName(input) + ".txt") : nfpPath;
-            MixedStageFiles.verify(input, result);
+            if (!MixedStageFiles.verify(input, result)) {
+                System.out.println("历史 NFP 无来源清单，请确认案例对应关系: " + result);
+            }
             if (Files.exists(output.resolve(caseName(input)))) {
                 throw new IOException("请使用新的排样输出目录，已有案例: " + output.resolve(caseName(input)));
             }
@@ -145,7 +147,6 @@ public final class PackingPipeline {
             throw new IOException("NFP 拼接结果不存在: " + result);
         }
         MixedStageFiles.writeManifest(input, result, elapsedMs, settings);
-        System.out.printf(Locale.ROOT, "NFP stitching stage time: %.3fs%n", elapsedMs / 1000.0);
         return new NfpStageResult(result, elapsedMs);
     }
 
@@ -157,7 +158,6 @@ public final class PackingPipeline {
             Path packed = NFPToBeamSearchBridge.packCase(nfp, input, output.resolve(BRIDGE_DIRECTORY_NAME), output, nfpMs);
             MixedStageFiles.writePackingInputs(input, nfp, packed, output.resolve(BRIDGE_DIRECTORY_NAME)
                     .resolve(caseName(input)), reused);
-            System.out.println("案例处理结束: " + input.getFileName() + " -> " + packed);
         }
     }
 

@@ -62,7 +62,9 @@ public final class PriorityFirstPacker {
             return emptyResult();
         }
         validateSameBoardSize(groupedInstances, first);
-        Container container = new Container("mixed", first.length / 10.0, first.width / 10.0, 0);
+        Container container = mixedOptimization
+                ? new Container("mixed", first.getBoardLengthMm(), first.getBoardWidthMm(), 0)
+                : new Container("mixed", first.length / 10.0, first.width / 10.0, 0);
         // 后续残余 Instance 会改写 Box.count/typeNum；保存原计数以正确报告超时未排件。
         Map<Box, Integer> originalCounts = new IdentityHashMap<>();
         for (Box box : allBoxes) {

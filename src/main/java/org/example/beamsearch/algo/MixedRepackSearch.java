@@ -336,7 +336,7 @@ final class MixedRepackSearch {
 
     private static ArrayList<Box> pieces(Solution board) {
         ArrayList<Box> pieces = new ArrayList<>();
-        for (PlacedCuboid piece : board.getPlacedCuboid()) pieces.add(piece.box.copy());
+        for (PlacedCuboid piece : board.getPlacedCuboid()) pieces.add(piece.copyBoxForPiece());
         pieces.sort(Comparator.comparingDouble((Box box) -> box.volume).reversed());
         return pieces;
     }

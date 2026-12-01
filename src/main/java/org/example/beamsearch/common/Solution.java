@@ -37,6 +37,15 @@ public class Solution {
         return 100 * boxesVolume / (inst.length) / (inst.width);
     }
 
+    public double getActualWorkpieceArea() {
+        return placedCuboid.stream().mapToDouble(PlacedCuboid::getActualWorkpieceArea).sum();
+    }
+
+    public double getActualBoardUtilization() {
+        double boardArea = inst.getBoardAreaMm2();
+        return boardArea > 0.0 ? getActualWorkpieceArea() / boardArea : 0.0;
+    }
+
     public double getContainerArea() {
         return (inst.length) * (inst.width);
     }

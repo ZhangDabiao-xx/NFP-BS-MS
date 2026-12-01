@@ -8,6 +8,7 @@ import org.example.beamsearch.spacemanager.SpaceManager;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.IdentityHashMap;
 
 public class State {
     private final Instance inst;
@@ -325,6 +326,17 @@ public class State {
                 solution.add(npBlock);
             }
         }
+        for (PlacedCuboid piece : solution.getPlacedCuboid()) {
+            if (piece.physicalWorkpiece == null && piece.box.physicalPieceCount() > 0) {
+                Solution bound = new Solution(inst);
+                for (PlacedCuboid placed : toSolution().getPlacedCuboid()) {
+                    if (placed.x / inst.length == idx) {
+                        bound.add(placed.translate(-idx * inst.length, 0));
+                    }
+                }
+                return bound;
+            }
+        }
         return solution;
     }
 
@@ -333,10 +345,35 @@ public class State {
         for (PlacedBlock pb : this.placedBlock) {
             solution.add(pb);
         }
-
+        // Each board uses the next slice of the immutable copies for its geometric types.
+        IdentityHashMap<Box, Integer> counts = null;
+        for (PlacedCuboid piece : solution.getPlacedCuboid()) {
+            if (piece.physicalWorkpiece == null && piece.box.physicalPieceCount() > 0) {
+                if (counts == null) {
+                    counts = new IdentityHashMap<>();
+                }
+                counts.merge(piece.box, 1, Integer::sum);
+            }
+        }
+        if (counts != null) {
+            IdentityHashMap<Box, Integer> next = new IdentityHashMap<>();
+            for (int i = 0; i < inst.boxes.length; i++) {
+                Box box = inst.boxes[i];
+                Integer placed = counts.get(box);
+                if (placed != null) {
+                    next.put(box, box.physicalPieceCount() - freeBoxes[i] - placed);
+                }
+            }
+            for (PlacedCuboid piece : solution.getPlacedCuboid()) {
+                Integer index = next.get(piece.box);
+                if (piece.physicalWorkpiece == null && index != null) {
+                    piece.physicalWorkpiece = piece.box.physicalPieceAt(index);
+                    next.put(piece.box, index + 1);
+                }
+            }
+        }
         return solution;
     }
-
 
     public SpaceManager getSpaceManager() {
         return spaceManager;

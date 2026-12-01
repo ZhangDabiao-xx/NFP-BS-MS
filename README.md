@@ -1,6 +1,6 @@
 # NFP-BS-MS
 
-本项目求解带优先级约束的矩形与不规则图形排样问题。运行路径分为互不干扰的基准链与 Agent 优化链：基准结果始终可重复，Agent 结果始终单独留存并接受验证。
+本项目求解带优先级约束的矩形与不规则图形排样问题。混排由 NFP 拼接和优先级排样组成，也可独立运行各阶段。
 
 ## 代码主干
 
@@ -12,57 +12,45 @@ BaselinePackingApplication
         -> LargeScaleNfpStitcher # 大规模有界 NFP 组块
      -> NFPToBeamSearchBridge     # 生成 material.csv / workpiece
      -> PriorityFirstPacker       # 优先件先排、普通件填充、全局重排
-
-AgentOptimizationApplication
-  -> nfp     -> NfpAgentExperiment -> NfpAgentOptimizer
-  -> packing -> PackingAgentWorkflow
 ```
 
-`org.example.nfp` 只负责几何与 NFP 组块；`org.example.beamsearch` 只负责矩形优先级排样；`org.example.agent` 只包含明确触发的优化实验与代码优化闭环。两个可视化类独立读取结果，不参与求解主干。
+`org.example.nfp` 只负责几何与 NFP 组块；`org.example.beamsearch` 只负责矩形优先级排样。两个可视化类独立读取结果，不参与求解主干。
 
 ## 基准启动入口
 
-`org.example.application.BaselinePackingApplication` 是 Maven 默认的完整混排入口。它不会读取或调用任何 Agent。混排的两个阶段也可通过下面的独立入口运行。
+`org.example.application.BaselinePackingApplication` 是 Maven 默认的完整混排入口。混排的两个阶段也可通过下面的独立入口运行。
 
 ```powershell
 mvn exec:java
-mvn exec:java '-Dexec.args="data/inputData2/Cabinet1.json"'
-mvn exec:java '-Dexec.args="data/inputData2/Cabinet1.json data/custom-nfp data/custom-packing"'
 ```
 
-输入可以是一个 JSON 案例或案例目录。传入三个参数时，第二、第三个参数分别是 NFP 与排样输出目录；桥接文件写入 `<packingOutputDirectory>/material/<案例名>/`。无参数或只传输入时，结果使用混排入口顶部的 `NFP_OUTPUT_DIRECTORY` 和 `PACKING_OUTPUT_DIRECTORY`；入口启动时打印实际绝对路径。
+完整混排按 `BaselinePackingApplication.main` 中的配置运行。可在入口配置单个 JSON 或案例目录，以及 NFP 和排样输出路径。桥接文件写入 `<packingOutputDirectory>/material/<案例名>/`。
 
 ## 混排分阶段运行与消融实验
 
-三个入口共用 `PackingPipeline` 的阶段方法。`RectanglePackingApplication` 仍是独立的 CLASSData 纯矩形入口，本次拆分不修改它及共享排样算法。
+三个混排入口共用 `PackingPipeline` 的阶段方法。`RectanglePackingApplication` 是独立的 CLASSData 纯矩形入口。
 
 | 入口（均在 `org.example.application`） | 执行内容 | IDE 中的配置 |
 | --- | --- | --- |
 | `NfpOnlyApplication` | JSON → NFP TXT 与来源清单；不启动排样 | `INPUT_PATH`、`OUTPUT_DIRECTORY`、`SETTINGS` |
-| `MixedPackingOnlyApplication` | 已有 NFP + JSON → 矩形化 → 原有混排排样 | `INPUT_PATH`、`NFP_PATH`、`OUTPUT_DIRECTORY`、`PACKING_SECONDS`、统计开关 |
-| `BaselinePackingApplication` | 每个案例依次执行 NFP 和排样 | 保持现有配置与参数 |
+| `MixedPackingOnlyApplication` | 已有 NFP + JSON → 矩形化 → 原有混排排样 | `INPUT_PATH`、`NFP_PATH`、`PACKING_SECONDS`、每轮输出路径和统计开关 |
+| `BaselinePackingApplication` | 每个案例依次执行 NFP 和排样 | `main` 内的输入和输出路径、运行次数 |
 
-独立入口无参数时使用类顶部配置；命令行示例：
+仅生成 NFP 时，可分别指定输入和拼接结果目录。
 
 ```powershell
-# 1. 只生成一次 NFP，输出可供所有时间档复用
 mvn exec:java '-Dexec.mainClass=org.example.application.NfpOnlyApplication' '-Dexec.args=data/inputData3 data/mixed-experiments/nfp-baseline'
-
-# 2. 读取同一组 NFP，分别运行 60 秒、300 秒排样；最后一个秒数可省略
-mvn exec:java '-Dexec.mainClass=org.example.application.MixedPackingOnlyApplication' '-Dexec.args=data/inputData3 data/mixed-experiments/nfp-baseline data/mixed-experiments/packing-60s 60'
-mvn exec:java '-Dexec.mainClass=org.example.application.MixedPackingOnlyApplication' '-Dexec.args=data/inputData3 data/mixed-experiments/nfp-baseline data/mixed-experiments/packing-300s 300'
-
-# 3. 保持原有完整混排方式
-mvn exec:java '-Dexec.mainClass=org.example.application.BaselinePackingApplication' '-Dexec.args=data/inputData3 data/mixed-experiments/joint/NFP data/mixed-experiments/joint/Packing'
 ```
 
-单案例时可把第一项改为 `data/inputData3/Cabinet1.json`，独立排样的第二项可为包含同名 TXT 的目录，也可直接指定一个 NFP TXT。目录输入只读取当前层的 JSON，按文件名排序；开始排样前整批检查 NFP 是否齐全。缺失时直接报错，不会重算。独立入口拒绝覆盖同名结果，请为每个方案、时间档和重复编号指定新输出目录；完整混排入口维持原有输出行为。NFP 输入目录与独立排样输出目录不能互相包含。
+复用 NFP 排样时，在 `MixedPackingOnlyApplication` 中设置案例、NFP、排样预算和每轮结果目录，再运行 `mvn exec:java -Dexec.mainClass=org.example.application.MixedPackingOnlyApplication`。其他代码也可通过 `MixedPackingOnlyApplication.run` 指定单次运行的各个路径。
+
+单案例可直接指定 JSON 文件。独立排样的 NFP 输入既可以是包含同名 TXT 的目录，也可以是单个对应的 NFP TXT。目录输入只读取当前层的 JSON，按文件名排序；开始排样前整批检查 NFP 是否齐全。缺失时直接报错，不会重算。独立入口拒绝覆盖同名结果，请为每个方案、时间档和重复编号指定新输出目录；完整混排入口维持原有输出行为。NFP 输入目录与独立排样输出目录不能互相包含。
 
 每次新生成 NFP 会附带 `<案例名>.txt.stage.json`，记录原始 JSON 和 NFP 的 SHA-256、NFP 配置及生成时间。复用时核对哈希，修改了原始案例或 NFP 后必须在新目录重新生成来源清单。历史 TXT 没有清单时仍可读取，但会提示自行确认对应关系，并在结果中标为 `sourceManifestVerified=false`；这不构成几何或覆盖验证。
 
-每个排样结果目录增加 `stage-inputs.json`，记录案例、NFP、桥接板材与工件的哈希、实际预算、Java 版本和是否复用 NFP，便于核对控制变量。原有 `optimized.csv`、`polygons.json`、`total.txt` 和 `llm/run-report.json` 等文件继续输出。完整混排的 NFP 时间为本次实际生成耗时；独立排样的本次 NFP 耗时为零，历史生成时间保存在来源清单，不重复加到本次总时间中。哈希和来源记录在搜索预算外执行。
+每个排样结果目录增加 `stage-inputs.json`，记录案例、NFP、桥接板材与工件的哈希、实际预算、Java 版本和是否复用 NFP，便于核对控制变量。排样输出包括 `optimized.csv`、`polygons.json`、`total.txt` 和 `report/run-report.json`。完整混排的 NFP 时间为本次实际生成耗时；独立排样的本次 NFP 耗时为零，历史生成时间保存在来源清单，不重复加到本次总时间中。哈希和来源记录在搜索预算外执行。
 
-固定 NFP 研究排样时，各组使用同一 JSON、同一 NFP 路径，仅调整独立排样入口的秒数或待研究算法；比较 `stage-inputs.json` 中输入哈希是否相同。固定排样研究 NFP 时，在 `NfpOnlyApplication.SETTINGS` 设置不同拼接方案（或修改其研究参数），输出到不同目录，再以相同排样程序版本、预算和统计开关分别运行。不要在比较组之间改变纯矩形入口或排样默认参数。秒数覆盖沿用既有预算接口，仅包围独立混排调用，结束或异常后恢复原值；同一 JVM 内应顺序运行，计时实验建议每次使用独立 JVM。
+固定 NFP 研究排样时，各组使用同一 JSON、同一 NFP 路径，仅调整独立排样入口的秒数或待研究算法；比较 `stage-inputs.json` 中输入哈希是否相同。固定排样研究 NFP 时，在 `NfpOnlyApplication.SETTINGS` 设置不同拼接方案（或修改其研究参数），输出到不同目录，再以相同排样程序版本、预算和统计开关分别运行。不要在比较组之间改变纯矩形入口或排样默认参数。秒数通过 `packing.experiment.budgetMs` 覆盖，仅包围独立混排调用，结束或异常后恢复原值；同一 JVM 内应顺序运行，计时实验建议每次使用独立 JVM。
 
 独立排样的预算仍覆盖现有完整排样流程，包括下界预计算、初排、插入及优化；单板 1 秒上限、下界配额、普通初排预留策略和固定随机种子均沿用当前实现。可选收敛文件写入 `<排样输出目录>/convergence/<案例名>/`。完整解与超时判定继续使用原报告；部分布局不能作为完整解参与板数比较。
 
@@ -80,7 +68,7 @@ mvn exec:java '-Dexec.mainClass=org.example.application.BaselinePackingApplicati
 
 各阶段到达全局时间后停止后续搜索；完整解可能来不及产生。`total.txt`、控制台和 `run-report.json` 区分 `TIMEOUT`、是否已有完整解、超时阶段及未排数量。部分布局只供诊断，不是完整可行解，不能用更少的板数参与排名。已有完整解而优化到时的案例会同时记录 `TIMEOUT` 和 `complete=true`。
 
-所有新输出时间均为秒：`total.txt` 和控制台列出 NFP、五个排样子阶段、初排/优化累计、总排样时间、NFP 加排样合计与全局设置值。报告版本 1.3 使用 `timingSeconds`，监控时间字段使用 `...Seconds`；旧结果不改写，读取程序需要按版本识别。结果整理及写盘允许在停止搜索后完成；`Running time` 另含运行器输入输出开销，不属于搜索预算。
+控制台按案例显示 NFP 路线与耗时，以及排样状态、已排工件数、板数、利用率和排样耗时。混排另显示三个阶段的实际耗时：优先件初排与优化、普通件插入、剩余普通件初排与优化。NFP 与五个排样子阶段的详细计时见 `total.txt` 和报告中的 `timingSeconds`，均以秒为单位。收集阶段搜索日志的文件为 `optimized.log`。结果整理及写盘允许在停止搜索后完成；`Running time` 另含运行器输入输出开销，不属于搜索预算。
 
 ## 普通件插入与完整解时间保护
 
@@ -88,11 +76,11 @@ mvn exec:java '-Dexec.mainClass=org.example.application.BaselinePackingApplicati
 
 在进入插入阶段时计算普通件矩形面积下界 `Lo = ceil(普通件矩形总面积 / 板面积)`，保留 `min(全局剩余时间, Lo × 单板初排时间 × ORDINARY_INITIAL_RESERVE_FACTOR)`。系数在 `PackingRuntimeConfig` 手动设置，默认 `2.0`。插入软截止为全局截止减去保留时间；到达软截止转入普通初排，不标记全局超时。该估计不是额外板数下界，也不是完整解的数学保证。
 
-`run-report.json` 增加 `insertionMonitoring`：候选池构造次数、候选尝试/面积拒绝次数、直接插入和重排成功次数、单板重排次数、各项实际秒数、保留初排时间和停止原因。`total.txt` 与控制台同步打印摘要。纯矩形入口和 NFP 求解不经过这些插入改动。
+`run-report.json` 增加 `insertionMonitoring`：候选池构造次数、候选尝试/面积拒绝次数、直接插入和重排成功次数、单板重排次数、各项实际秒数、保留初排时间和停止原因。`total.txt` 记录插入摘要。纯矩形入口和 NFP 求解不经过这些插入改动。
 
 验证脚本 `src/test/python/benchmark_insertion.py` 对工业十二案例和 ALClass 十二案例重放同一份冻结 NFP 输出，使用修改前后两个程序、相同的 600 秒排样预算和 JVM 参数。重放不重算 NFP，NFP 时间列为零，单独衡量排样修改。输出目录为 `data/verification/insertion-20261103`，每个案例保存两版本原始输出、校验结果及插入监控；完整性和 `(Np,Nb)` 必须一起比较，不能以未排完的板数声称改进。
 
-下界配额对照使用同一脚本加 `--families industrial --seconds 300`，结果单独写入 `data/verification/quota-lower-bound-300s-20261104`，不覆盖前次600秒插入实验。运行 `summarize_insertion.py <结果目录> --comparison allocation` 独立检查几何、数量和方向并汇总。`run-report.json` 的 `priorityTimeAllocation` 记录两个下界、配额比例和计算秒数，`timingSeconds.allocationLowerBounds` 单列预计算开销；`total.txt`与控制台同步输出。
+下界配额对照使用同一脚本加 `--families industrial --seconds 300`，结果单独写入 `data/verification/quota-lower-bound-300s-20261104`，不覆盖前次600秒插入实验。运行 `summarize_insertion.py <结果目录> --comparison allocation` 独立检查几何、数量和方向并汇总。`run-report.json` 的 `priorityTimeAllocation` 记录两个下界、配额比例和计算秒数，`timingSeconds.allocationLowerBounds` 单列预计算开销，配额明细也写入 `total.txt`。
 
 ## 混排优化的提前变邻域调度
 
@@ -106,19 +94,19 @@ mvn exec:java '-Dexec.mainClass=org.example.application.BaselinePackingApplicati
 - 存在至少4张板时可试探三接收板邻域，即4→3减板。三接收板初始目标耗时份额30%，按完整解改善及无收益时间窗在15%～50%间调整，按实际尝试耗时调度，不按调用次数分配。
 - 按阶段板数、等效矩形板数保存历史最好完整解；局部搬运必须通过守恒、方向、边界、不重叠及残余单板重建检查后才整体提交。小于容差的改善可存档但不重置停滞时钟。达到20次无有效改善的有界扫描，或在大小邻域得到尝试后满足停滞时间与扫描条件，可提前返回最好解。
 
-`run-report.json` 的两阶段 `repackMonitoring.searchPolicy` 分别显示 `mixed_time_sliced_vns` 或 `legacy_sweep_vns`。混排另记录首次大邻域/减板秒数、时间片用尽次数、最大接收池、最好解改善次数、最好解恢复次数和最终大邻域目标份额；未发生的首次事件不输出对应字段。`total.txt`和控制台输出混排调度摘要，收敛CSV继续按完整事务提交采样。全局时间仍在 `PackingRuntimeConfig` 设置，初排每板1秒、下界比例配额、插入预留和NFP路线保持原配置。
+`run-report.json` 的两阶段 `repackMonitoring.searchPolicy` 分别显示 `mixed_time_sliced_vns` 或 `legacy_sweep_vns`。混排另记录首次大邻域/减板秒数、时间片用尽次数、最大接收池、最好解改善次数、最好解恢复次数和最终大邻域目标份额；未发生的首次事件不输出对应字段。`total.txt` 输出混排调度摘要，收敛CSV继续按完整事务提交采样。全局时间仍在 `PackingRuntimeConfig` 设置，初排每板1秒、下界比例配额、插入预留和NFP路线保持原配置。
 
 可继续使用上方独立排样命令对同一份NFP进行不同预算实验。候选顺序、局部截止和提前停止会改变布局，不能保证每例最终板数都改善；应比较首次减板时间、最好解轨迹及最终完整解目标，而非仅比较扩张次数。
 
 有后续普通件的优先优化可选择短批次收益停止，参数同样位于 `MixedRepackConfig`，开关 `ENABLE_PRIORITY_BATCH_STOP` 默认false。三案例配对实验发现明显加速但优先板数有退化，故保留为实验项，需显式设true才在完整混排及独立排样入口启用。批次为实际优先优化预算的5%，截断到0.5～3秒及实际预算；连续3批没有减少优先板数或累计改善至少 `1e-3` 张等效矩形板，就可提前返回。停止前必须访问至少3张不同移出板（不足3张时访问全部），并试探适用的小、大邻域；若尚未试探大邻域则先补一次有界试探。判断在局部尝试间执行，不等待完整扫描，微小改善仍保存在历史最好完整解中。减板后重新统计当前索引的覆盖，避免旧索引冒充新布局的探索。
 
-这一附加停止只由 `optimizeMixedPriorityUntil` 显式启用。普通件优化、无普通件的混排以及纯矩形均不启用；没有新增下界停止或更改优先配额。停止原因 `priority_no_gain_batches` 与全局超时区分，未用预算自然留给插入和普通件阶段。JSON、total和控制台记录批次秒数、连续无收益批次及移出板覆盖数。提前停止会放弃部分稍后减板的机会，不能仅凭运行更快认定整体更好。
+这一附加停止只由 `optimizeMixedPriorityUntil` 显式启用。普通件优化、无普通件的混排以及纯矩形均不启用；没有新增下界停止或更改优先配额。停止原因 `priority_no_gain_batches` 与全局超时区分，未用预算自然留给插入和普通件阶段。JSON 报告与 `total.txt` 记录批次秒数、连续无收益批次及移出板覆盖数。提前停止会放弃部分稍后减板的机会，不能仅凭运行更快认定整体更好。
 
 `benchmark_priority_stop.py` 使用 `data/testData` 三个案例，读取 `data/irrectangle2/300/test1_300s/Packing` 中的来源记录以复用准确NFP，并在新目录对两份冻结JAR分别重复3次、交替先后运行。`summarize_priority_stop.py` 汇总板数分布、配对结果、时间中位数和历史参考，独立检查数量、几何、方向及哈希。2026-11-05对照结果独立保存在 `data/verification/priority-stop-20261105`，不覆盖用户已有结果。
 
 ## 大规模不规则物品的独立 NFP 路线
 
-`NfpRoutingConfig` 集中配置路线和新路线资源限制。默认 `AUTO`，原始物品中**几何非矩形数量严格大于 95** 时采用新路线，未超过时调用原 `BatchBlockStitcher.stitchCase`。该统计不含规则矩形，也不是拼接后的块数。原十二个工业案例均未超过阈值；直接调用 `BatchBlockStitcher` 仍执行原算法，纯矩形入口不经过此分流，Agent 不会因分流启用。
+`NfpRoutingConfig` 集中配置路线和新路线资源限制。默认 `AUTO`，原始物品中**几何非矩形数量严格大于 95** 时采用新路线，未超过时调用原 `BatchBlockStitcher.stitchCase`。该统计不含规则矩形，也不是拼接后的块数。原十二个工业案例均未超过阈值；直接调用 `BatchBlockStitcher` 仍执行原算法，纯矩形入口不经过此分流。
 
 | 参数 | 默认值 | 含义 |
 | --- | ---: | --- |
@@ -177,33 +165,26 @@ python src/test/python/benchmark_nfp.py --java "D:/java/jdk17/bin/java.exe" `
 除常规采样外，初始点、历史最高评分刷新、成功减板和最终点始终保留，因此行间隔不一定相等。
 没有对应优化阶段时，该 CSV 写入 `skipped` 行，评分留空。纯矩形入口及原有无配置调用不启用此功能。
 
-新 CSV 绘图使用秒列 `elapsed_s` 作横坐标（历史 `elapsed_ms` 不改写），`score_u_squared`（当前评分）或
-`best_score_u_squared`（历史最好评分）作纵坐标。历史最好评分适合画阶梯图；当前评分为稀疏采样值，不能视为全部提交的精确轨迹。评分为整体矩形利用率的平方：
-`U = S / ((Nb - 1 + min(Uj)) * W * H)`，`score = U * U`。
-面积统一采用传入优化阶段的矩形面积（NFP 拼接块的外接矩形），单位为平方毫米；
-分子 `S` 为该阶段固定的全部输入矩形面积，各板 `Uj` 同样使用矩形占用面积，最低利用率板作为计算上的末板。
-CSV 总面积列名为 `total_rectangle_area`；评分列保持不变，时间列改为秒单位的 `elapsed_s`，绘图读取器须识别新列名。
-最终排样报告中的真实多边形利用率统计保持不变，因此其数值不必与收敛 CSV 相同。
-旧 CSV 仍为原面积口径，不能通过改列名转换；需要重新求解才能生成矩形口径的收敛数据。
-搜索中仅缓存数值，整个案例结束后统一写盘；采样步长很小时会增加统计开销。
+收敛 CSV 使用秒列 `elapsed_s`，`score_equivalent_u_squared` 和 `best_score_equivalent_u_squared`
+记录本阶段等效利用率的平方及历史最好值。面积列 `total_actual_area_mm2` 和 `total_board_area_mm2`
+分别记录本阶段当前布局中的真实工件面积和实物板面积。采样在搜索中缓存在内存，案例结束后统一写盘。
 
-## Agent 启动入口
+## 混合排样面积与利用率
 
-`org.example.agent.AgentOptimizationApplication` 是唯一的 Agent 启动入口，必须显式指定模式：
+组合块材料面积为各原始工件面积之和。同尺寸工件继续共用搜索类型，单独保留物理副本身份、面积和方向。
+完整混排与复用 NFP 的独立排样共用以下指标，面积单位为 mm²。
 
-```powershell
-# NFP Agent：对案例或案例目录生成独立的受限候选实验
-mvn exec:java -Dexec.mainClass=org.example.agent.AgentOptimizationApplication `
-  '-Dexec.args="nfp data/inputData2/Cabinet1.json 4"'
+- `U_b` 是本板真实工件面积除以本板实物面积。
+- `U_act` 是已排工件真实面积之和除以已用实物板面积之和。
+- `N_eq = S − 1 + min(U_b)`，其中 `S` 为实物板数。等效利用率 `U_eq` 是已排工件真实面积之和除以 `N_eq × 单板面积`。
 
-# Packing Agent：基于已有的 baseline 排样结果执行“决策 -> 修改 -> 编译/重跑验证”闭环
-mvn exec:java -Dexec.mainClass=org.example.agent.AgentOptimizationApplication `
-  '-Dexec.args="packing data/BA06_Packing/Cabinet1"'
-```
-
-NFP Agent 的实验产物写在 `BA06_Packing/<案例名>/llm/nfp-agent/`，不会覆写 baseline 的 NFP 或排样文件。Packing Agent 需要先有 baseline 运行生成的 `llm/run-report.json` 与 `material/<案例名>/` 桥接输入；每次候选修改都会写入独立 `llm/iteration-XX/` 目录，验证失败会恢复源码。
-
-调用远程模型前，在 `src/main/java/org/example/agent/DeepSeekConfig.java` 中配置 API Key、URL 与模型。不要提交真实密钥。
+`total.txt` 记录案例级面积和利用率。逐板面积与利用率见 `statistics.csv` 和 `orderId/container*.txt`。
+`optimized.csv` 和可视化同样使用真实面积。
+`optimized.csv` 第十列为 `ActualArea_mm2`，坐标 `X/Y` 保持以 0.1 mm 为单位，工件长宽以 mm 为单位。
+`statistics.csv` 的利用率列 `U_b_percent` 为百分数，余料为板面积减已放工件真实面积。
+混排 JSON 报告的 `schemaVersion` 为 `2.0`，利用率为 0 到 1。
+历史 `1.3` 中的 `actualAverageUtilization` 表示等效利用率。部分布局按已排面积计算，并记录未排面积。
+求解器的矩形占用评分、下界和碰撞仍采用原来的外接矩形几何。
 
 ## CLASSData 纯矩形入口
 
@@ -218,7 +199,7 @@ NFP Agent 的实验产物写在 `BA06_Packing/<案例名>/llm/nfp-agent/`，不�
 该入口按完整案例计算一次矩形板数下界，并使用同一个 `ALLOW_ROTATION` 参数决定下界的旋转条件。
 初始解达到下界时跳过全局重排；成功减板后达到下界时立即结束后续重排。默认使用面积、DFF 和适用时的 BM 下界，
 不启用较耗时的 CCM_1。下界计算耗时单独记录，不扣减重排预算。`optimized.log`、`total.txt` 和
-`llm/run-report.json` 会记录下界、旋转条件及停止原因。混合排样与 Agent 原有调用路径不启用此功能。
+`report/run-report.json` 会记录下界、旋转条件及停止原因。该整案例下界仅用于纯矩形入口。
 下界模块与独立验证方法见 [lb 说明](src/main/java/org/example/beamsearch/lb/README.md)。
 
 ```powershell

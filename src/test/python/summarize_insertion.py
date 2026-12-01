@@ -2,6 +2,8 @@
 import argparse,collections,csv,hashlib,json
 from pathlib import Path
 
+from packing_report import packing_report_path
+
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('directory',type=Path)
 parser.add_argument('--allow-partial',action='store_true')
@@ -59,11 +61,14 @@ for file in root.glob('*/*/*/measurement.json'):
     if any(seen[key]>expected[key] for key in seen):errors.append('duplicate/extra item')
     if row['complete'] and seen!=expected:errors.append('missing item')
     if sum(expected.values())-sum(seen.values())!=row['unplaced']:errors.append('unplaced count mismatch')
-    report=json.loads((folder/'packing'/case/'llm/run-report.json').read_text(encoding='utf-8'))
+    report=json.loads(packing_report_path(folder / 'packing' / case).read_text(encoding='utf-8'))
     # Allocation comparisons retain bound inputs and secondary utilization metrics.
     row['allocation']=report.get('priorityTimeAllocation')
     row['equivalentContainerCount']=report.get('equivalentContainerCount')
-    row['actualAverageUtilization']=report.get('actualAverageUtilization')
+    old_schema=report.get('schemaVersion','1.0').startswith('1.')
+    average=report.get('actualAverageUtilization')
+    row['U_act']=report.get('U_act',None if old_schema else average)
+    row['U_eq']=report.get('U_eq',report.get('equivalentAverageUtilization',average if old_schema else None))
     if args.comparison=='allocation' and row['version']=='after':
         allocation=row.get('allocation')
         if not allocation:
@@ -193,20 +198,20 @@ if args.comparison=='allocation':
         a,b=pair['before'],pair['after'];ta,tb=a['timing_seconds'],b['timing_seconds']
         columns=[f"{ta[k]:.3f}/{tb[k]:.3f}" for k in ['prioritySolve','priorityOptimize','ordinaryInsertion','ordinarySolve','ordinaryOptimize']]
         lines.append('| '+pair['case']+' | '+' | '.join(columns)+f" | {tb.get('allocationLowerBounds',0):.3f} | {ta['totalPacking']:.3f}/{tb['totalPacking']:.3f} |")
-    lines+=['', '| 案例 | 等效板数 前→后 | 真实面积平均利用率 前→后(%) |',
+    lines+=['', '| 案例 | 等效板数 前→后 | 等效利用率 U_eq 前→后(%) |',
         '| --- | ---: | ---: |']
     secondary=collections.Counter()
     for pair in summary['pairs']:
         a,b=pair['before'],pair['after']
         if not (feasible(a) and feasible(b)):continue
         old,new=a.get('equivalentContainerCount'),b.get('equivalentContainerCount')
-        if old is None or new is None:continue
+        if old is None or new is None or a.get('U_eq') is None or b.get('U_eq') is None:continue
         delta=new-old
         # Secondary layout quality is only classified when the primary board tuple is unchanged.
         if (a['Np'],a['Nb'])==(b['Np'],b['Nb']):
             secondary['improved' if delta < -1e-9 else 'worse' if delta > 1e-9 else 'unchanged']+=1
         lines.append(f"| {pair['case']} | {old:.6f} → {new:.6f} | "
-            f"{100*a['actualAverageUtilization']:.6f} → {100*b['actualAverageUtilization']:.6f} |")
+            f"{100*a['U_eq']:.6f} → {100*b['U_eq']:.6f} |")
     summary['secondaryQualityAtEqualBoardCounts']=dict(secondary)
     if summary['completeStudy']:
         old_complete=sum(feasible(pair['before']) for pair in summary['pairs'])
@@ -222,7 +227,7 @@ if args.comparison=='allocation':
     if (root/'tests.json').exists():
         t=json.loads((root/'tests.json').read_text());lines+=['',f"代码测试：{t['tests']}项，失败{t['failures']}，错误{t['errors']}。"]
     lines+=['', '## 解释与限制', '',
-        '主目标按(Np,Nb)字典序比较；先检查完整合法，再比较板数。相同板数不代表坐标或等效板数完全不变。comparison.csv另记录等效板数和实际平均利用率。', '',
+        '主目标按(Np,Nb)字典序比较；先检查完整合法，再比较板数。相同板数不代表坐标或等效板数完全不变。comparison.csv 另记录等效板数、实际利用率 U_act 和等效利用率 U_eq。', '',
         '本轮为非独占机器上的单次配对验证，两个版本各在新JVM运行，修改前先运行。时间限制会改变实际搜索量，板数差异可能受到运行波动影响；不能据此声称统计显著提升。', '',
         '复现：benchmark_insertion.py --families industrial --seconds 300，指定本目录protocol.json对应的冻结JAR。每例before/after保存完整布局、日志、run-report.json、measurement.json和independent-audit.json。']
 (root/'summary.json').write_text(json.dumps(summary,indent=2),encoding='utf-8')
@@ -232,7 +237,7 @@ with (root/'comparison.csv').open('w',newline='',encoding='utf-8-sig') as stream
             'before_insertion_seconds','after_insertion_seconds','before_unplaced','after_unplaced','judgment',
             'before_priority_quota_seconds','after_priority_quota_seconds','priority_lower_bound','total_lower_bound',
             'allocation_lower_bound_seconds','before_equivalent_containers','after_equivalent_containers',
-            'before_actual_average_utilization','after_actual_average_utilization']
+            'before_U_act','after_U_act','before_U_eq','after_U_eq']
     writer=csv.DictWriter(stream,fieldnames=fields);writer.writeheader()
     for pair in summary['pairs']:
         a=pair['before'];b=pair['after']
@@ -247,5 +252,5 @@ with (root/'comparison.csv').open('w',newline='',encoding='utf-8-sig') as stream
             total_lower_bound=(b.get('allocation') or {}).get('totalLowerBound'),
             allocation_lower_bound_seconds=b['timing_seconds'].get('allocationLowerBounds',0),
             before_equivalent_containers=a.get('equivalentContainerCount'),after_equivalent_containers=b.get('equivalentContainerCount'),
-            before_actual_average_utilization=a.get('actualAverageUtilization'),after_actual_average_utilization=b.get('actualAverageUtilization')))
+            before_U_act=a.get('U_act'),after_U_act=b.get('U_act'),before_U_eq=a.get('U_eq'),after_U_eq=b.get('U_eq')))
 print(json.dumps({key:value for key,value in summary.items() if key!='pairs'},indent=2))

@@ -46,6 +46,10 @@ class RectanglePackingApplicationTest {
         assertTrue(log.contains("Initial-packing policy"));
         assertTrue(log.contains("shared global deadline; per-board search budget=1.000s"));
         JsonObject report = readReport(caseOutput);
+        assertFalse(report.has("U_act") || report.has("U_eq"));
+        assertEquals(1.0, report.get("actualAverageUtilization").getAsDouble(), 1e-12);
+        assertTrue(Files.readAllLines(optimized).get(0).contains(", Area,"));
+        assertEquals(160000.0, Double.parseDouble(Files.readAllLines(optimized).get(1).split(",")[9]));
         assertEquals("legacy_sweep_vns", report.getAsJsonObject("repackMonitoring")
                 .getAsJsonObject("priority").get("searchPolicy").getAsString());
         assertEquals(1, report.getAsJsonObject("rectangleLowerBound").get("lowerBound").getAsInt());
@@ -97,16 +101,16 @@ class RectanglePackingApplicationTest {
         Path genericOutput = temporary.resolve("generic");
         Files.createDirectories(genericOutput);
         Path bridge = rectangleOutput.resolve("A/input");
-        String oldBudget = System.getProperty(PackingRuntimeConfig.AGENT_EXPERIMENT_BUDGET_PROPERTY);
-        System.setProperty(PackingRuntimeConfig.AGENT_EXPERIMENT_BUDGET_PROPERTY, "1");
+        String oldBudget = System.getProperty(PackingRuntimeConfig.PACKING_BUDGET_PROPERTY);
+        System.setProperty(PackingRuntimeConfig.PACKING_BUDGET_PROPERTY, "1");
         try {
             LoadingTestRun.runWithImprove(bridge.resolve("material.csv").toString(),
                     bridge.resolve("workpiece.csv").toString(), genericOutput.toString());
         } finally {
             if (oldBudget == null) {
-                System.clearProperty(PackingRuntimeConfig.AGENT_EXPERIMENT_BUDGET_PROPERTY);
+                System.clearProperty(PackingRuntimeConfig.PACKING_BUDGET_PROPERTY);
             } else {
-                System.setProperty(PackingRuntimeConfig.AGENT_EXPERIMENT_BUDGET_PROPERTY, oldBudget);
+                System.setProperty(PackingRuntimeConfig.PACKING_BUDGET_PROPERTY, oldBudget);
             }
         }
         assertFalse(readReport(genericOutput).has("rectangleLowerBound"));
@@ -139,6 +143,6 @@ class RectanglePackingApplicationTest {
     }
 
     private static JsonObject readReport(Path output) throws Exception {
-        return JsonParser.parseString(Files.readString(output.resolve("llm/run-report.json"))).getAsJsonObject();
+        return JsonParser.parseString(Files.readString(output.resolve("report/run-report.json"))).getAsJsonObject();
     }
 }

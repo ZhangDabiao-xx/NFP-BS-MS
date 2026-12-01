@@ -5,12 +5,6 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import org.example.nfp.selection.NfpFeatureExtractor;
-import org.example.nfp.selection.NfpSelectionModel;
-import org.example.nfp.selection.NfpScoringProfile;
-import org.example.nfp.selection.NfpSelectionStage;
-import org.example.nfp.selection.NfpSelectionTrace;
-import org.example.nfp.selection.ProfileDrivenNfpSelectionModel;
 
 import java.io.BufferedWriter;
 import java.io.IOException;
@@ -58,24 +52,6 @@ public class BatchBlockStitcher {
     private static final double MIN_LARGE_OUTER_COMBINED_FILL_RATE = 0.90;
     // 机会成本只作为普通候选的调节项，不能抵消关键凹腔的直接填充收益。
     private static final double OPPORTUNITY_COST_WEIGHT = 0.35;
-
-    /*
-     * The model is prepared before search and kept thread-local only to avoid changing legacy
-     * public method signatures. No remote call or mutable Agent state is reachable from here.
-     */
-    private static final ThreadLocal<NfpSelectionModel> ACTIVE_SELECTION_MODEL = new ThreadLocal<>();
-    private static final ThreadLocal<NfpSelectionTrace> ACTIVE_SELECTION_TRACE = new ThreadLocal<>();
-    private static final ThreadLocal<SearchContext> ACTIVE_SEARCH_CONTEXT = new ThreadLocal<>();
-    private static final ThreadLocal<Integer> ACTIVE_GENERATION_CAP = new ThreadLocal<>();
-    /** Agent-only global Beam override; the legacy baseline keeps its historical width formula. */
-    private static final ThreadLocal<Integer> ACTIVE_GLOBAL_PLAN_WIDTH = new ThreadLocal<>();
-    /** Agent-only per-root terminal-candidate limit; baseline keeps MIN_ROOT_CANDIDATE_COUNT behavior. */
-    private static final ThreadLocal<Integer> ACTIVE_ROOT_CANDIDATE_LIMIT = new ThreadLocal<>();
-
-    /** Structured NFP result for callers that need metrics and trace artifacts. */
-    public record StitchingOutcome(Path outputFile, List<Block> blocks, NfpSelectionTrace trace, long nfpTimeMs) { }
-
-    private record SearchContext(int itemCount, double itemArea, int smallRectangleCount) { }
 
     /**
      * 对一个案例 JSON 文件或包含多个案例 JSON 文件的目录执行 NFP 拼接。
@@ -145,7 +121,6 @@ public class BatchBlockStitcher {
      * @throws IOException 当案例读取或结果写入失败时抛出
      */
     public static Path stitchCase(Path inputFile, Path outputDirectory) throws IOException {
-        // Preserve the original public convenience entry point for the disabled/fallback baseline.
         return stitchCase(inputFile, outputDirectory, DEFAULT_BEAM_WIDTH);
     }
 
@@ -182,48 +157,12 @@ public class BatchBlockStitcher {
         List<PolygonItem> items = readItems(inputFile);//读取物品信息
         NfpStitchingPolicy selectedPolicy = policy == null
                 ? NfpStitchingPolicy.BALANCED : policy;
-        // 仅统计第一阶段组块搜索耗时，避免文件写入时间干扰每个案例的求解时间判断。
-        long solveStartNanos = System.nanoTime();
         List<Block> blocks = buildBlocks(items, beamWidth, selectedPolicy);
-        long solveElapsedNanos = System.nanoTime() - solveStartNanos;
         Path outputFile = outputDirectory.resolve(replaceExtension(inputFile.getFileName().toString(), ".txt"));
         writeBlocks(outputFile, blocks);
-        System.out.printf(Locale.ROOT,
-                "%s -> %s, policy=%s, blocks=%d, solveTime=%.3f s%n",
-                inputFile.getFileName(),
-                outputFile,
-                selectedPolicy.id(),
-                blocks.size(),
-                solveElapsedNanos / 1_000_000_000.0);
         return outputFile;
     }
 
-    /**
-     * Profile-driven entry point. Agent rankings use a raw-geometry session while the outer
-     * loop keeps committing conflict-free plans until all remaining items are accounted for.
-     */
-    public static StitchingOutcome stitchCase(Path inputFile, Path outputDirectory, int beamWidth,
-                                               NfpSelectionModel selectionModel, int generationCap,
-                                               int globalPlanWidth, NfpSelectionTrace trace) throws IOException {
-        if (selectionModel == null || !selectionModel.isProfileDriven()) {
-            Path output = stitchCase(inputFile, outputDirectory, beamWidth);
-            return new StitchingOutcome(output, List.of(), trace, 0L);
-        }
-        Files.createDirectories(outputDirectory);
-        List<PolygonItem> items = readItems(inputFile);
-        long started = System.nanoTime();
-        double[] plate = NfpSearchSession.plate(inputFile);
-        List<Block> blocks;
-        // 普通 Agent 单次入口也使用案例板材尺寸；实验入口可以复用已存在的跨 Profile 会话。
-        try (NfpSearchSession owned = NfpSearchSession.current() == null
-                ? new NfpSearchSession(plate[0], plate[1], 86_400_000) : null) {
-            blocks = buildBlocks(items, beamWidth, selectionModel, generationCap, globalPlanWidth, trace);
-        }
-        long elapsed = System.nanoTime() - started;
-        Path output = outputDirectory.resolve(replaceExtension(inputFile.getFileName().toString(), ".txt"));
-        writeBlocks(output, blocks);
-        return new StitchingOutcome(output, List.copyOf(blocks), trace, Math.round(nanosToMillis(elapsed)));
-    }
 
     public static List<PolygonItem> readItems(Path inputFile) throws IOException {
         String json = Files.readString(inputFile, StandardCharsets.UTF_8);
@@ -270,7 +209,7 @@ public class BatchBlockStitcher {
         return buildBlocks(items, beamWidth, NfpStitchingPolicy.BALANCED);
     }
 
-    /** 使用已选策略构造组块，供 LLM 工作流在不改几何算法的前提下调用。 */
+    /** 使用已选策略构造组块，供固定策略的基准入口调用。 */
     public static List<Block> buildBlocks(List<PolygonItem> items,
                                           int beamWidth,
                                           NfpStitchingPolicy policy) {
@@ -294,70 +233,6 @@ public class BatchBlockStitcher {
         return finalBlocks;
     }
 
-    /** Executes the Agent profile locally; the legacy overload above remains an unchanged baseline. */
-    public static List<Block> buildBlocks(List<PolygonItem> items, int beamWidth,
-                                          NfpSelectionModel model, int generationCap,
-                                          int globalPlanWidth, NfpSelectionTrace trace) {
-        if (model == null || !model.isProfileDriven()) {
-            return buildBlocks(items, beamWidth, NfpStitchingPolicy.BALANCED);
-        }
-        int width = Math.max(1, beamWidth);
-        int cap = Math.max(width, generationCap);
-        int globalWidth = Math.max(width, globalPlanWidth);
-        SearchContext context = searchContext(items);
-        ACTIVE_SELECTION_MODEL.set(model); ACTIVE_SELECTION_TRACE.set(trace); ACTIVE_SEARCH_CONTEXT.set(context);
-        ACTIVE_GENERATION_CAP.set(cap);
-        ACTIVE_GLOBAL_PLAN_WIDTH.set(globalWidth);
-        NfpScoringProfile profile = ((ProfileDrivenNfpSelectionModel) model).profile();
-        ACTIVE_ROOT_CANDIDATE_LIMIT.set(profile.rootCandidateLimit());
-        try {
-            List<Block> singles = new ArrayList<>(); List<Block> active = new ArrayList<>();
-            for (PolygonItem item : orderItemsByFillRateDescending(items)) {
-                // Only a validated LARGE_BLOCK / ANTI_BASELINE Agent profile can admit near-rectangles
-                // into NFP roots.  Baseline continues to keep them as single blocks unconditionally.
-                if (shouldKeepAsSingleBlock(item) && !profile.includeNearRectangularRoots()) singles.add(Block.fromSingle(item));
-                else active.add(Block.fromSingle(item));
-            }
-            /*
-             * Agent and baseline must share the same outer search semantics.  The legacy path
-             * repeatedly commits a conflict-free plan and then regenerates candidates for the
-             * remaining items.  A previous Agent-only one-pass variant stopped after its first
-             * global plan, which made a score-profile experiment also change search depth.
-             *
-             * The active profile is still used at placement, root-beam and global-plan ranking
-             * points through the thread-local deterministic model.  NfpStitchingPolicy.BALANCED
-             * only supplies legacy guardrails; it does not choose Agent candidates in this mode.
-             */
-            singles.addAll(stitchByBeamSearch(active, width, NfpStitchingPolicy.BALANCED));
-            assertExactCoverage(items, singles);
-            if (trace != null) {
-                int compositeCount = 0;
-                for (Block block : singles) if (block.memberCount() > 1) compositeCount++;
-                // The final event is an auditable output summary after all profile-driven rounds.
-                trace.event("profile-output", "composite-blocks=" + compositeCount,
-                        compositeCount, singles.size(), compositeCount);
-            }
-            return singles;
-        } finally {
-            ACTIVE_SELECTION_MODEL.remove(); ACTIVE_SELECTION_TRACE.remove(); ACTIVE_SEARCH_CONTEXT.remove();
-            ACTIVE_GENERATION_CAP.remove(); ACTIVE_GLOBAL_PLAN_WIDTH.remove(); ACTIVE_ROOT_CANDIDATE_LIMIT.remove();
-        }
-    }
-
-    private static SearchContext searchContext(List<PolygonItem> items) {
-        double area = 0.0; int rectangles = 0;
-        for (PolygonItem item : items) { area += item.area; if (isSmallRectangleItem(item)) rectangles++; }
-        return new SearchContext(items.size(), area, rectangles);
-    }
-
-    /** Defensive final invariant: every input ID must appear in exactly one emitted block. */
-    private static void assertExactCoverage(List<PolygonItem> input, List<Block> output) {
-        Set<String> expected = new HashSet<>(); Set<String> actual = new HashSet<>();
-        for (PolygonItem item : input) if (!expected.add(item.id)) throw new IllegalArgumentException("输入包含重复工件 ID: " + item.id);
-        for (Block block : output) for (Block.ItemPlacement placement : block.placements)
-            if (!actual.add(placement.item.id)) throw new IllegalStateException("NFP 输出重复工件 ID: " + placement.item.id);
-        if (!expected.equals(actual)) throw new IllegalStateException("NFP 输出工件覆盖不完整。");
-    }
 
     /**
      * 按初始化阶段得到的填充率降序排列工件。
@@ -405,14 +280,9 @@ public class BatchBlockStitcher {
         Map<String, PolygonStitcher.StitchingResult> nfpCache = new HashMap<>();
 
         while (!availableItems.isEmpty()) {
-            if (isProfileMode()) NfpSearchSession.checkDeadline();
             // 本轮先让所有不规则工件作为根工件生成各自的多个候选块，不能在生成阶段
             // 因为候选工件已出现在其他候选块中就提前排除它。
             int rootCandidateCount = Math.max(MIN_ROOT_CANDIDATE_COUNT, beamWidth);
-            if (isProfileMode() && ACTIVE_ROOT_CANDIDATE_LIMIT.get() != null) {
-                // Profile validation guarantees this is one of the bounded Agent-only values.
-                rootCandidateCount = Math.max(rootCandidateCount, ACTIVE_ROOT_CANDIDATE_LIMIT.get());
-            }
             List<CandidateBlock> candidateBlocks = buildAllRootCandidates(
                     availableItems, beamWidth, rootCandidateCount, nfpCache, policy);
             List<CandidateBlock> scoredCandidates = calculateOpportunityCosts(candidateBlocks, policy);
@@ -428,10 +298,6 @@ public class BatchBlockStitcher {
                     selectableCandidates, policy);
             int globalPlanWidth = Math.max(rootCandidateCount,
                     beamWidth * GLOBAL_PLAN_BEAM_MULTIPLIER);
-            if (isProfileMode() && ACTIVE_GLOBAL_PLAN_WIDTH.get() != null) {
-                // Preserve the baseline formula while letting an Agent experiment configure its own bound.
-                globalPlanWidth = ACTIVE_GLOBAL_PLAN_WIDTH.get();
-            }
             GlobalPlanState bestPlan = selectGlobalCandidatePlan(
                     selectableCandidates, globalPlanWidth, policy);
 
@@ -674,7 +540,6 @@ public class BatchBlockStitcher {
         List<GlobalPlanState> beam = new ArrayList<>();
         beam.add(GlobalPlanState.empty());
         for (CandidateBlock candidate : orderedCandidates) {
-            if (isProfileMode()) NfpSearchSession.checkDeadline();
             List<GlobalPlanState> nextStates = new ArrayList<>(beam);
             for (GlobalPlanState state : beam) {
                 if (!hasItemConflict(candidate.itemIds, state.usedItemIds)) {
@@ -688,17 +553,6 @@ public class BatchBlockStitcher {
         for (GlobalPlanState state : beam) {
             if (compareGlobalPlans(state, bestPlan, policy) < 0) {
                 bestPlan = state;
-            }
-        }
-        // A profile may explicitly permit an all-single plan. Otherwise select the best
-        // non-empty feasible plan even if its score is below the neutral empty baseline.
-        if (isProfileMode() && bestPlan.selectedCandidates.isEmpty()
-                && !((ProfileDrivenNfpSelectionModel) ACTIVE_SELECTION_MODEL.get()).profile().allowAllSingles()) {
-            for (GlobalPlanState state : beam) {
-                if (!state.selectedCandidates.isEmpty()
-                        && (bestPlan.selectedCandidates.isEmpty() || compareGlobalPlans(state, bestPlan, policy) < 0)) {
-                    bestPlan = state;
-                }
             }
         }
         return bestPlan.selectedCandidates.isEmpty() ? null : bestPlan;
@@ -719,10 +573,6 @@ public class BatchBlockStitcher {
                                                                int planBeamWidth,
                                                                NfpStitchingPolicy policy) {
         states.sort((left, right) -> compareGlobalPlans(left, right, policy));
-        if (isProfileMode()) {
-            // This branch is reachable only from the Agent overload; baseline keeps its original sort-and-cut Beam.
-            return selectProfiledGlobalPlans(states, planBeamWidth);
-        }
         List<GlobalPlanState> selectedStates = new ArrayList<>();
         Set<String> signatures = new HashSet<>();
         for (GlobalPlanState state : states) {
@@ -737,50 +587,6 @@ public class BatchBlockStitcher {
         return selectedStates;
     }
 
-    /** Retains some structurally different global plans when an Agent profile requests diversity. */
-    private static List<GlobalPlanState> selectProfiledGlobalPlans(List<GlobalPlanState> ordered, int width) {
-        NfpScoringProfile profile = ((ProfileDrivenNfpSelectionModel) ACTIVE_SELECTION_MODEL.get()).profile();
-        int exploration = Math.min(Math.max(0, width - 1), profile.explorationSlots()
-                + (profile.diversityWeight() > 0.0 ? 1 : 0));
-        int primary = Math.max(1, width - exploration);
-        List<GlobalPlanState> selected = new ArrayList<>();
-        Set<String> signatures = new HashSet<>();
-        for (GlobalPlanState state : ordered) {
-            if (selected.size() >= primary) break;
-            if (signatures.add(state.signature())) selected.add(state);
-        }
-        while (selected.size() < width) {
-            GlobalPlanState best = null;
-            for (GlobalPlanState candidate : ordered) {
-                if (signatures.contains(candidate.signature())) continue;
-                if (best == null || profileGlobalDiversityScore(candidate, selected, profile)
-                        > profileGlobalDiversityScore(best, selected, profile)) best = candidate;
-            }
-            if (best == null) break;
-            signatures.add(best.signature());
-            selected.add(best);
-        }
-        return selected;
-    }
-
-    /** Positive diversityWeight rewards a plan that consumes a different item set from retained plans. */
-    private static double profileGlobalDiversityScore(GlobalPlanState candidate,
-                                                       List<GlobalPlanState> selected,
-                                                       NfpScoringProfile profile) {
-        double distance = 0.0;
-        for (GlobalPlanState retained : selected) distance += globalPlanDistance(candidate, retained);
-        if (!selected.isEmpty()) distance /= selected.size();
-        return profileGlobalScore(candidate) + profile.diversityWeight() * distance;
-    }
-
-    private static double globalPlanDistance(GlobalPlanState left, GlobalPlanState right) {
-        Set<String> union = new HashSet<>(left.usedItemIds);
-        union.addAll(right.usedItemIds);
-        if (union.isEmpty()) return 0.0;
-        Set<String> intersection = new HashSet<>(left.usedItemIds);
-        intersection.retainAll(right.usedItemIds);
-        return 1.0 - intersection.size() / (double) union.size();
-    }
 
     /**
      * 比较两组全局候选方案。
@@ -791,14 +597,6 @@ public class BatchBlockStitcher {
     private static int compareGlobalPlans(GlobalPlanState left,
                                           GlobalPlanState right,
                                           NfpStitchingPolicy policy) {
-        if (isProfileMode()) {
-            double leftScore = profileGlobalScore(left);
-            double rightScore = profileGlobalScore(right);
-            if (Math.abs(leftScore - rightScore) > PolygonStitcher.SCORE_EPS) {
-                return Double.compare(rightScore, leftScore);
-            }
-            return left.signature().compareTo(right.signature());
-        }
         if (policy.cavityFirst()
                 && Math.abs(left.criticalGain - right.criticalGain) > PolygonStitcher.SCORE_EPS) {
             return Double.compare(right.criticalGain, left.criticalGain);
@@ -996,14 +794,9 @@ public class BatchBlockStitcher {
         Set<String> exploredFirstItemIds = new HashSet<>();
 
         while (!beam.isEmpty()) {
-            if (isProfileMode()) NfpSearchSession.checkDeadline();
             List<RootBeamState> nextBeamCandidates = new ArrayList<>();
 
             for (RootBeamState state : beam) {
-                // Agent 可以主动停止在有效的 2/3 件中间块，不再只能选择无法继续扩展的终点。
-                if (isProfileMode() && state.block.memberCount() > 1 && !isLowQualityLargeOuterBlock(state.block)) {
-                    completedStates.add(state);
-                }
                 if (state.firstAddedItemId != null) {
                     // 该状态已经实际进入搜索，若整轮没有任何有效终止结果，
                     // 它的首层物品才有资格接受惩罚并在下一轮暂时排除。
@@ -1039,12 +832,8 @@ public class BatchBlockStitcher {
             // 修改理由：若根内只保留一个分支，外层即使使用全局 Beam 也看不到该根的替代方案。
             beam = selectBestRootStates(
                     nextBeamCandidates,
-                    isProfileMode() ? beamWidth : Math.max(beamWidth, candidateLimit),
+                    Math.max(beamWidth, candidateLimit),
                     policy);
-            // 终态候选数与逐层 beam 宽度解耦，并限制中间状态存储量。
-            if (isProfileMode() && completedStates.size() > candidateLimit * 2) {
-                completedStates = selectBestRootStates(completedStates, candidateLimit, policy);
-            }
         }
 
         // 正常情况下每条路径最终都会进入 completedStates；这里保留防御性回退，
@@ -1168,14 +957,6 @@ public class BatchBlockStitcher {
                                                             NfpStitchingPolicy policy) {
         int normalizedBeamWidth = Math.max(1, beamWidth);
         List<RootBeamState> orderedStates = new ArrayList<>(states);
-        if (isProfileMode()) {
-            orderedStates.sort(BatchBlockStitcher::compareRootStatesByProfile);
-            List<RootBeamState> result = selectProfiledRootStates(orderedStates, normalizedBeamWidth);
-            NfpSelectionTrace trace = ACTIVE_SELECTION_TRACE.get();
-            if (trace != null && !result.isEmpty()) trace.event("root-beam", result.get(0).block.id,
-                    profileRootScore(result.get(0)), states.size(), result.size());
-            return result;
-        }
         // NFP 阶段始终使用综合评分和几何特征的固定比较器。
         orderedStates.sort(BatchBlockStitcher::compareRootStates);
 
@@ -1219,89 +1000,6 @@ public class BatchBlockStitcher {
         return selectedStates;
     }
 
-    /** Keeps ordinary scoring slots first, then bounded resource-distinct exploration slots. */
-    private static List<RootBeamState> selectProfiledRootStates(List<RootBeamState> ordered, int width) {
-        List<RootBeamState> selected = new ArrayList<>(); Set<String> signatures = new HashSet<>();
-        NfpScoringProfile profile = ((ProfileDrivenNfpSelectionModel) ACTIVE_SELECTION_MODEL.get()).profile();
-        // diversityWeight now changes retention: a positive value reserves one extra Agent-only
-        // exploration slot in addition to the explicit slot count.
-        int exploration = Math.min(Math.max(0, width - 1), profile.explorationSlots()
-                + (profile.diversityWeight() > 0.0 ? 1 : 0));
-        int primary = Math.max(0, width - exploration);
-        for (RootBeamState state : ordered) { if (selected.size() >= primary) break; if (signatures.add(rootStateSignature(state))) selected.add(state); }
-        Set<String> resourceSignatures = new HashSet<>(); for (RootBeamState state : selected) resourceSignatures.add(rootResourceSignature(state));
-        while (selected.size() < width) {
-            RootBeamState best = null;
-            for (RootBeamState candidate : ordered) {
-                if (signatures.contains(rootStateSignature(candidate)) || resourceSignatures.contains(rootResourceSignature(candidate))) continue;
-                if (best == null || profileRootDiversityScore(candidate, selected, profile)
-                        > profileRootDiversityScore(best, selected, profile)) best = candidate;
-            }
-            if (best == null) break;
-            signatures.add(rootStateSignature(best)); resourceSignatures.add(rootResourceSignature(best)); selected.add(best);
-        }
-        for (RootBeamState state : ordered) {
-            if (selected.size() >= width) break;
-            if (signatures.add(rootStateSignature(state))) selected.add(state);
-        }
-        return selected;
-    }
-
-    /** Scores a root against retained branches; this makes Agent diversity observable in the Beam. */
-    private static double profileRootDiversityScore(RootBeamState candidate, List<RootBeamState> selected,
-                                                    NfpScoringProfile profile) {
-        double distance = 0.0;
-        for (RootBeamState retained : selected) distance += rootDiversityDistance(candidate, retained);
-        if (!selected.isEmpty()) distance /= selected.size();
-        return profileRootScore(candidate) + profile.diversityWeight() * distance;
-    }
-
-    private static double rootDiversityDistance(RootBeamState left, RootBeamState right) {
-        double members = Math.min(1.0, Math.abs(left.block.memberCount() - right.block.memberCount()) / 3.0);
-        double fill = Math.min(1.0, Math.abs(left.block.fillRate - right.block.fillRate));
-        double resource = rootResourceSignature(left).equals(rootResourceSignature(right)) ? 0.0 : 1.0;
-        return 0.25 * members + 0.25 * fill + 0.50 * resource;
-    }
-
-    private static int compareRootStatesByProfile(RootBeamState left, RootBeamState right) {
-        double leftScore = profileRootScore(left), rightScore = profileRootScore(right);
-        if (Math.abs(leftScore - rightScore) > PolygonStitcher.SCORE_EPS) return Double.compare(rightScore, leftScore);
-        return rootStateSignature(left).compareTo(rootStateSignature(right));
-    }
-
-    private static boolean isProfileMode() { return ACTIVE_SELECTION_MODEL.get() != null && ACTIVE_SELECTION_MODEL.get().isProfileDriven(); }
-    private static double profileRootScore(RootBeamState state) {
-        SearchContext context = ACTIVE_SEARCH_CONTEXT.get();
-        int totalItems = context == null ? 0 : context.itemCount;
-        int remainingItems = Math.max(0, totalItems - state.usedItemIds.size());
-        return ACTIVE_SELECTION_MODEL.get().score(NfpSelectionStage.ROOT_BEAM,
-                NfpFeatureExtractor.root(state.block, remainingItems, totalItems));
-    }
-
-    private static double profileGlobalScore(GlobalPlanState state) {
-        SearchContext context = ACTIVE_SEARCH_CONTEXT.get(); if (context == null) return 0.0;
-        Map<String, Double> values = new HashMap<>(); int covered = state.usedItemIds.size();
-        double selectedArea = 0.0, fillTotal = 0.0, fillMinimum = 1.0, sourceSaving = 0.0;
-        for (CandidateBlock candidate : state.selectedCandidates) { selectedArea += candidate.block.areaSum; fillTotal += candidate.block.fillRate; fillMinimum = Math.min(fillMinimum, candidate.block.fillRate); sourceSaving += Math.max(0.0, candidate.block.score2); }
-        values.put("coveredItemRatio", ratio(covered, context.itemCount)); values.put("coveredActualAreaRatio", ratio(selectedArea, context.itemArea));
-        values.put("selectedBlockCountRatio", clamp(state.selectedCandidates.size() / (double) Math.max(1, context.itemCount)));
-        values.put("meanBlockFillRate", state.selectedCandidates.isEmpty() ? 0.0 : fillTotal / state.selectedCandidates.size()); values.put("minimumBlockFillRate", state.selectedCandidates.isEmpty() ? 0.0 : fillMinimum);
-        values.put("totalBoxSavingRatio", ratio(sourceSaving, context.itemArea)); values.put("totalCavityInsertionRatio", ratio(state.totalCavityInsertionCount, Math.max(1, covered)));
-        // 统计真正消耗的小矩形（含根），不能拿“非关键小件数”代替矩形资源数。
-        Set<String> usedSmallRectangles = new HashSet<>();
-        for (CandidateBlock candidate : state.selectedCandidates) {
-            for (Block.ItemPlacement placement : candidate.block.placements) {
-                if (placement.item.smallItem && placement.item.rectangular) usedSmallRectangles.add(placement.item.id);
-            }
-        }
-        values.put("remainingSmallRectangleRatio", clamp((context.smallRectangleCount - usedSmallRectangles.size()) / (double) Math.max(1, context.smallRectangleCount)));
-        values.put("predictedSingleItemRatio", clamp((context.itemCount - covered) / (double) Math.max(1, context.itemCount))); values.put("predictedSingleAreaRatio", clamp((context.itemArea - selectedArea) / Math.max(1.0, context.itemArea)));
-        values.put("criticalRootCoverageRatio", ratio(state.criticalRootCount, Math.max(1, context.itemCount)));
-        return ACTIVE_SELECTION_MODEL.get().score(NfpSelectionStage.GLOBAL_PLAN, values);
-    }
-
-    private static double ratio(double numerator, double denominator) { return denominator <= 0 ? 0.0 : clamp(numerator / denominator); }
-    private static double clamp(double value) { return !Double.isFinite(value) ? 0.0 : Math.max(0.0, Math.min(1.0, value)); }
 
     /**
      * 为 Pareto 策略保留局部高分与资源消耗不同的根候选。
@@ -1605,14 +1303,6 @@ public class BatchBlockStitcher {
         BBox box = Geometry.polygonBBox(combinedCoordinates);
         double length = box.maxX - box.minX;
         double width = box.maxY - box.minY;
-        NfpSearchSession session = isProfileMode() ? NfpSearchSession.current() : null;
-        if (session != null) {
-            // Agent 按真实板材双边检查；无会话的 baseline 保留原有边界逻辑。
-            double eps = PolygonStitcher.SCORE_EPS;
-            return (length <= session.plateLength + eps && width <= session.plateWidth + eps)
-                    || (canRotateInSecondStage(rotations) && width <= session.plateLength + eps
-                    && length <= session.plateWidth + eps);
-        }
         double longSide = Math.max(length, width);
         if (longSide > MAX_PACKABLE_BLOCK_LENGTH + PolygonStitcher.SCORE_EPS) {
             return false;
@@ -1647,21 +1337,9 @@ public class BatchBlockStitcher {
 
         List<Integer> relativeRotations = block.relativeRotationsFor(item);
         List<List<Point>> fixedPolygons = block.placedPolygons();
-        int effectiveGenerationCap = isProfileMode()
-                ? Math.max(candidateLimit, ACTIVE_GENERATION_CAP.get()) : candidateLimit;
-        if (isProfileMode() && NfpSearchSession.current() != null) {
-            // 先从共享的完整合法位置池按当前 Profile 排序，再截断和构建 Block。
-            for (PolygonStitcher.StitchingCandidate candidate : NfpSearchSession.current().candidates(
-                    block, item, relativeRotations, ACTIVE_SELECTION_MODEL.get(), effectiveGenerationCap)) {
-                NfpSearchSession.checkDeadline();
-                Block child = tryBuildChildBlock(block, item, candidate);
-                if (child != null) childBlocks.add(child);
-            }
-            return childBlocks;
-        }
         String cacheKey = stitchInputSignature(fixedPolygons, block.areaSum, block.boxArea,
-                item.points, item.area, relativeRotations, item.smallItem, effectiveGenerationCap)
-                + "|" + (isProfileMode() ? ACTIVE_SELECTION_MODEL.get().id() : "baseline");
+                item.points, item.area, relativeRotations, item.smallItem, candidateLimit)
+                + "|baseline";
         PolygonStitcher.StitchingResult nfpResult = nfpCache.get(cacheKey);
         // 仅在显式监控作用域内计数；不改变旧路线缓存或候选选择。
         NfpRunMetrics.legacyLookup(nfpResult != null);
@@ -1674,9 +1352,7 @@ public class BatchBlockStitcher {
                     item.area,
                     relativeRotations,
                     item.smallItem,
-                    effectiveGenerationCap,
-                    isProfileMode() ? ACTIVE_SELECTION_MODEL.get() : null,
-                    item);
+                    candidateLimit);
             nfpCache.put(cacheKey, nfpResult);
             NfpRunMetrics.legacyCacheSize(nfpCache.size());
         }
@@ -1687,7 +1363,7 @@ public class BatchBlockStitcher {
 
         // 每个候选位置都是独立的根 Beam 后继；某个位置因尺寸或旋转约束失败时，
         // 不能连带丢弃同一工件对的其他合法位置。
-        for (PolygonStitcher.StitchingCandidate candidate : nfpResult.topCandidates(effectiveGenerationCap)) {
+        for (PolygonStitcher.StitchingCandidate candidate : nfpResult.topCandidates(candidateLimit)) {
             Block childBlock = tryBuildChildBlock(block, item, candidate);
             if (childBlock != null) {
                 childBlocks.add(childBlock);
@@ -1815,7 +1491,7 @@ public class BatchBlockStitcher {
         }
     }
 
-    /** 供 Agent 局部重建输出使用；仍复用原有文本格式，不修改 baseline 文件。 */
+    /** 按统一格式写出拼接块，供两条 NFP 路线调用。 */
     public static void writeBlocks(Path outputFile, List<Block> blocks) throws IOException {
         try (BufferedWriter writer = Files.newBufferedWriter(outputFile, StandardCharsets.UTF_8)) {
             writer.write("blockCount=" + blocks.size());
@@ -1966,10 +1642,6 @@ public class BatchBlockStitcher {
         return Math.round(value * 1_000_000.0) / 1_000_000.0;
     }
 
-    private static double nanosToMillis(long nanos) {
-        // 内部兼容 Agent 毫秒接口；控制台展示统一使用秒。
-        return nanos / 1_000_000.0;
-    }
 
     private static String replaceExtension(String fileName, String extension) {
         int dotIndex = fileName.lastIndexOf('.');

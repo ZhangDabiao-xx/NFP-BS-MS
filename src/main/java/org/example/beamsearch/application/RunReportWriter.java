@@ -1,6 +1,7 @@
 package org.example.beamsearch.application;
 
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import org.example.beamsearch.common.ExecutionResult;
 import org.example.beamsearch.common.PlacedCuboid;
@@ -13,26 +14,28 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 /**
- * 将一次排样的关键结果写成供 Agent 读取的 JSON 报告。
+ * 将一次排样的关键结果写入 JSON 报告。
  *
  * <p>本类只读取最终 {@link ExecutionResult}，不会改变任何搜索或排样决策。
  * 只写入当前程序已经计算出来的指标，避免报告中出现未经统计的推测数据。</p>
  */
 public final class RunReportWriter {
 
-    /** 每个案例结果目录下保存 LLM 输入、输出和审查记录的子目录。 */
-    public static final String LLM_DIRECTORY_NAME = "llm";
+    private static final String REPORT_DIRECTORY_NAME = "report";
 
-    /** LLM 工作流使用的运行报告文件名。 */
-    public static final String FILE_NAME = "run-report.json";
+    private static final String FILE_NAME = "run-report.json";
 
     private RunReportWriter() {
+    }
+
+    public static Path reportPath(Path outputDirectory) {
+        return outputDirectory.resolve(REPORT_DIRECTORY_NAME).resolve(FILE_NAME);
     }
 
     /**
      * 写入一个案例的运行报告。
      *
-     * @param outputDirectory 当前案例的排样结果目录；报告写入其 {@code llm} 子目录
+     * @param outputDirectory 当前案例的排样结果目录；报告写入其 {@code report} 子目录
      * @param caseName 案例名称
      * @param result 最终排样结果
      * @param inputWorkpieceCount 输入的可排样工件总数
@@ -45,6 +48,11 @@ public final class RunReportWriter {
                              ExecutionResult result,
                              int inputWorkpieceCount,
                              int placedWorkpieceCount) throws IOException {
+        return write(outputDirectory, caseName, result, inputWorkpieceCount, placedWorkpieceCount, false);
+    }
+
+    static Path write(Path outputDirectory, String caseName, ExecutionResult result,
+                      int inputWorkpieceCount, int placedWorkpieceCount, boolean mixedPacking) throws IOException {
         if (outputDirectory == null) {
             throw new IllegalArgumentException("运行报告输出目录不能为空。");
         }
@@ -53,13 +61,17 @@ public final class RunReportWriter {
         }
 
         JsonObject report = new JsonObject();
-        report.addProperty("schemaVersion", "1.3");
+        report.addProperty("schemaVersion", mixedPacking ? "2.0" : "1.3");
         report.addProperty("caseName", caseName == null || caseName.isBlank() ? "unknown" : caseName);
         report.addProperty("priorityBoardCount", Math.max(0, result.priorityBoardCount));
         report.addProperty("ordinaryBoardCount", Math.max(0, result.ordinaryBoardCount));
         report.addProperty("boardCount", solutionCount(result));
         report.addProperty("equivalentContainerCount", result.equivalentContainerCount);
-        report.addProperty("actualAverageUtilization", result.actualAverageUtilization);
+        if (mixedPacking) {
+            writeMaterialMetrics(report, result);
+        } else {
+            report.addProperty("actualAverageUtilization", result.equivalentAverageUtilization);
+        }
         report.addProperty("inputWorkpieceCount", Math.max(0, inputWorkpieceCount));
         report.addProperty("placedWorkpieceCount", Math.max(0, placedWorkpieceCount));
         report.addProperty("unplacedWorkpieceCount", countUnplacedWorkpieces(result));
@@ -92,9 +104,8 @@ public final class RunReportWriter {
             report.add("rectangleLowerBound", rectangleLowerBound(result));
         }
 
-        Path llmDirectory = outputDirectory.resolve(LLM_DIRECTORY_NAME);
-        Files.createDirectories(llmDirectory);
-        Path reportPath = llmDirectory.resolve(FILE_NAME);
+        Path reportPath = reportPath(outputDirectory);
+        Files.createDirectories(reportPath.getParent());
         String json = new GsonBuilder().setPrettyPrinting().create().toJson(report);
         Files.writeString(reportPath, json, StandardCharsets.UTF_8);
         return reportPath;
@@ -311,6 +322,33 @@ public final class RunReportWriter {
                 && first.x + first.length > second.x
                 && first.y < second.y + second.width
                 && first.y + first.width > second.y;
+    }
+
+    private static void writeMaterialMetrics(JsonObject report, ExecutionResult result) {
+        report.addProperty("areaUnit", "mm^2");
+        report.addProperty("utilizationUnit", "ratio_0_to_1");
+        report.addProperty("N_eq", result.equivalentContainerCount);
+        report.addProperty("U_act", result.actualAverageUtilization);
+        report.addProperty("U_eq", result.equivalentAverageUtilization);
+        report.addProperty("actualAverageUtilization", result.actualAverageUtilization);
+        report.addProperty("equivalentAverageUtilization", result.equivalentAverageUtilization);
+        report.addProperty("inputActualWorkpieceArea", result.inputActualWorkpieceArea);
+        report.addProperty("actualTotalWorkpieceArea", result.actualTotalWorkpieceArea);
+        report.addProperty("unplacedActualWorkpieceArea", result.unplacedActualWorkpieceArea);
+        report.addProperty("actualTotalBoardArea", result.actualTotalBoardArea);
+        report.addProperty("equivalentTotalBoardArea", result.equivalentTotalBoardArea);
+        report.addProperty("physicalAreaConservationVerified", true);
+        JsonArray boards = new JsonArray();
+        for (int i = 0; i < result.solutions.size(); i++) {
+            var board = result.solutions.get(i);
+            JsonObject metrics = new JsonObject();
+            metrics.addProperty("boardNumber", i + 1);
+            metrics.addProperty("boardArea", board.getInst().getBoardAreaMm2());
+            metrics.addProperty("actualWorkpieceArea", board.getActualWorkpieceArea());
+            metrics.addProperty("U_b", result.actualContainerUtilizations.get(i));
+            boards.add(metrics);
+        }
+        report.add("boardUtilization", boards);
     }
 
     private static int countUnplacedWorkpieces(ExecutionResult result) {

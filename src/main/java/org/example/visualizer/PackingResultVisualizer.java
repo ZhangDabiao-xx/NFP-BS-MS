@@ -183,7 +183,7 @@ public final class PackingResultVisualizer {
 
         Map<String, BlockPolygonData> polygonMap = parsePolygonsJson(polygonsJson);
         List<PlacementRecord> placements = parseOptimizedCsv(optimizedCsv);
-        int[] plateMm = readPlateDimensions(caseName, resultDir);
+        double[] plateMm = readPlateDimensions(caseName, resultDir);
 
         Map<Integer, List<PlacementRecord>> grouped = new HashMap<>();
         for (PlacementRecord pr : placements) {
@@ -256,7 +256,8 @@ public final class PackingResultVisualizer {
     private static List<PlacementRecord> parseOptimizedCsv(Path file) throws IOException {
         List<PlacementRecord> records = new ArrayList<>();
         try (BufferedReader br = new BufferedReader(new FileReader(file.toFile(), StandardCharsets.UTF_8))) {
-            br.readLine(); // 跳过表头
+            String header = br.readLine();
+            boolean hasActualArea = header != null && header.contains("ActualArea_mm2");
             String line;
             while ((line = br.readLine()) != null) {
                 if (line.trim().isEmpty()) continue;
@@ -272,6 +273,9 @@ public final class PackingResultVisualizer {
                 pr.orient  = Integer.parseInt(cols[6].trim());
                 pr.rawL    = Double.parseDouble(cols[7].trim());
                 pr.rawW    = Double.parseDouble(cols[8].trim());
+                if (hasActualArea && cols.length > 9) {
+                    pr.areaMm2 = Double.parseDouble(cols[9].trim());
+                }
 
                 records.add(pr);
             }
@@ -300,8 +304,11 @@ public final class PackingResultVisualizer {
      * @param resultDir 排样结果根目录，用于定位 {@code bridge} 中间目录
      * @return 板材长度和宽度（毫米）组成的数组
      */
-    private static int[] readPlateDimensions(String caseName, Path resultDir) {
-        Path materialPath = resultDir.resolve("bridge").resolve(caseName).resolve("material.csv");
+    private static double[] readPlateDimensions(String caseName, Path resultDir) {
+        Path materialPath = resultDir.resolve("material").resolve(caseName).resolve("material.csv");
+        if (!Files.exists(materialPath)) {
+            materialPath = resultDir.resolve("bridge").resolve(caseName).resolve("material.csv");
+        }
         if (!Files.exists(materialPath) && resultDir.getParent() != null) {
             materialPath = resultDir.getParent()
                     .resolve("inputData2")
@@ -315,10 +322,10 @@ public final class PackingResultVisualizer {
                 if (line != null) {
                     String[] cols = line.split(",", -1);
                     if (cols.length >= 3) {
-                        int length = (int) Double.parseDouble(cols[1].trim());
-                        int width  = (int) Double.parseDouble(cols[2].trim());
-                        System.out.printf("  Plate: %d x %d mm (from %s)%n", length, width, materialPath);
-                        return new int[]{length, width};
+                        double length = Double.parseDouble(cols[1].trim());
+                        double width = Double.parseDouble(cols[2].trim());
+                        System.out.printf("  Plate: %s x %s mm (from %s)%n", length, width, materialPath);
+                        return new double[]{length, width};
                     }
                 }
             } catch (IOException | NumberFormatException e) {
@@ -326,7 +333,7 @@ public final class PackingResultVisualizer {
             }
         }
         System.out.printf("  Plate: %d x %d mm (default)%n", DEFAULT_PLATE_LENGTH, DEFAULT_PLATE_WIDTH);
-        return new int[]{DEFAULT_PLATE_LENGTH, DEFAULT_PLATE_WIDTH};
+        return new double[]{DEFAULT_PLATE_LENGTH, DEFAULT_PLATE_WIDTH};
     }
 
     // ==================== 渲染核心 ====================
@@ -334,7 +341,7 @@ public final class PackingResultVisualizer {
     private static void renderContainer(String caseName, int boardNo,
                                         List<PlacementRecord> placements,
                                         Map<String, BlockPolygonData> polygonMap,
-                                        int[] plateMm,
+                                        double[] plateMm,
                                         Path outputFile) throws IOException {
         /*
          * 修改理由：此前 boardW/boardH 由排样物品的 max(pr.x + placedW) 推算，
@@ -342,8 +349,8 @@ public final class PackingResultVisualizer {
          * 现改为使用 material.csv 中的固定板材长宽（mm × SCALE_FACTOR 转内部坐标），
          * 所有容器图片尺寸一致，空白区域即为未利用的板材面积。
          */
-        int boardW = plateMm[0] * SCALE_FACTOR;
-        int boardH = plateMm[1] * SCALE_FACTOR;
+        double boardW = plateMm[0] * SCALE_FACTOR;
+        double boardH = plateMm[1] * SCALE_FACTOR;
 
         double scale = TARGET_RENDER_SIZE / Math.max(boardW, boardH);
         int imgW = (int) (boardW * scale) + PADDING * 2;
@@ -380,7 +387,7 @@ public final class PackingResultVisualizer {
                 }
             }
 
-            drawUtilization(g, placements, boardW, boardH, imgW);
+            drawUtilization(g, placements, polygonMap, plateMm, imgW);
 
         } finally {
             g.dispose();
@@ -487,21 +494,38 @@ public final class PackingResultVisualizer {
     }
 
     private static void drawUtilization(Graphics2D g, List<PlacementRecord> placements,
-                                        int boardW, int boardH, int imgW) {
-        double totalArea = 0;
-        for (PlacementRecord pr : placements) {
-            totalArea += pr.rawL * pr.rawW;
+                                        Map<String, BlockPolygonData> polygonMap, double[] plateMm, int imgW) {
+        double totalArea = 0.0;
+        for (PlacementRecord placement : placements) {
+            BlockPolygonData block = polygonMap.get(placement.upi);
+            if (Double.isFinite(placement.areaMm2)) {
+                totalArea += placement.areaMm2;
+            } else if (block != null) {
+                totalArea += block.items.isEmpty() ? polygonArea(block.outline)
+                        : block.items.stream().mapToDouble(item -> polygonArea(item.points)).sum();
+            } else {
+                totalArea += placement.rawL * placement.rawW;
+            }
         }
-        double boardArea = (boardW / 10.0) * (boardH / 10.0);
-        double utilization = boardArea > 0 ? (totalArea / boardArea * 100) : 0;
+        double boardArea = plateMm[0] * plateMm[1];
+        double utilization = boardArea > 0.0 ? totalArea / boardArea * 100.0 : 0.0;
 
         g.setColor(TITLE_COLOR);
         g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 12));
-        String text = String.format(Locale.ROOT,
-                "Plate: %d×%d mm | Utilization: %.2f%%",
-                boardW / 10, boardH / 10, utilization);
+        String text = String.format(Locale.ROOT, "Plate: %s×%s mm | U_b: %.2f%%",
+                plateMm[0], plateMm[1], utilization);
         FontMetrics fm = g.getFontMetrics();
         g.drawString(text, imgW - PADDING - fm.stringWidth(text), PADDING + 8);
+    }
+
+    private static double polygonArea(List<double[]> points) {
+        double twiceArea = 0.0;
+        for (int i = 0; i < points.size(); i++) {
+            double[] point = points.get(i);
+            double[] next = points.get((i + 1) % points.size());
+            twiceArea += point[0] * next[1] - next[0] * point[1];
+        }
+        return Math.abs(twiceArea) / 2.0;
     }
 
     private static void configureGraphics(Graphics2D g) {
@@ -541,5 +565,6 @@ public final class PackingResultVisualizer {
         int orient;
         double rawL;
         double rawW;
+        double areaMm2 = Double.NaN;
     }
 }

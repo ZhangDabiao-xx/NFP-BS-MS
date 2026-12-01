@@ -8,8 +8,7 @@ import java.nio.file.Path;
 /**
  * 基准求解启动入口。
  *
- * <p>该入口始终执行固定的 NFP 与优先级排样算法，不读取任何 Agent 配置，也不会产生
- * Agent 实验结果。它是所有优化实验进行效果比较时的唯一基线。</p>
+ * <p>按案例依次执行 NFP 拼接、矩形化和优先级排样。</p>
  */
 public final class BaselinePackingApplication {
 
@@ -36,15 +35,14 @@ public final class BaselinePackingApplication {
                 ENABLE_CONVERGENCE_STATISTICS, CONVERGENCE_SAMPLE_INTERVAL_MS, CONVERGENCE_OUTPUT_DIRECTORY);
 
         for (int i = 0; i < number; i++) {
-            System.out.println("第"+(i+1)+"次运行=======================================");
+            System.out.printf("完整混排 %d/%d%n", i + 1, number);
             Path DEFAULT_CASE_PATH = Path.of("data", "ALClass");
-            /* 默认 NFP 输出目录；无参数或只指定输入时使用，三个参数可显式覆盖。 */
+            /* 默认 NFP 输出目录。 */
             Path NFP_OUTPUT_DIRECTORY = Path.of("data", "irrectangle2", "ALClass", "test"+(i+1)+"_600s", "NPF");
             /* 默认混排输出目录；桥接文件保存在其 material/<案例名>/ 子目录。 */
             Path PACKING_OUTPUT_DIRECTORY = Path.of("data", "irrectangle2", "ALClass", "test"+(i+1)+"_600s", "Packing");
             run(DEFAULT_CASE_PATH, NFP_OUTPUT_DIRECTORY, PACKING_OUTPUT_DIRECTORY, statistics);
         }
-
 
     }
 
@@ -62,9 +60,4 @@ public final class BaselinePackingApplication {
         PackingPipeline.run(input, nfpOutput, packingOutput, statistics);
     }
 
-    private static void printUsage() {
-        System.err.println("用法:");
-        System.err.println("  BaselinePackingApplication [caseJsonFileOrDirectory]");
-        System.err.println("  BaselinePackingApplication <caseJsonFileOrDirectory> <nfpOutputDirectory> <packingOutputDirectory>");
-    }
 }

@@ -6,6 +6,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import java.io.*;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -39,20 +40,6 @@ import java.util.regex.Pattern;
  */
 public class NFPToBeamSearchBridge {
 
-    /** Agent 先生成与正式桥接完全相同的矩形输入，用于等价分组；此方法不启动排样。 */
-    public static Path prepareAgentInput(Path nfpFile, Path caseFile, Path root) throws IOException {
-        List<BlockRecord> blocks = parseBlocks(nfpFile);
-        if (blocks.isEmpty()) throw new IOException("NFP 方案没有有效块");
-        Path directory = root.resolve(stripExtension(caseFile.getFileName().toString()));
-        Files.createDirectories(directory);
-        double[] plate = readPlate(caseFile);
-        Set<String> colors = new LinkedHashSet<>();
-        for (BlockRecord block : blocks) colors.add(block.backFrontPriority ? "1" : "0");
-        writeMaterial(directory.resolve("material.csv"), plate[0], plate[1], colors);
-        Path workpiece = directory.resolve("workpiece");
-        writeWorkpiece(workpiece, stripExtension(caseFile.getFileName().toString()), blocks);
-        return workpiece;
-    }
 
     // ---------- 数据模型 ----------
 
@@ -123,57 +110,39 @@ public class NFPToBeamSearchBridge {
         String caseName = stripExtension(caseJsonFile.getFileName().toString());
         Files.createDirectories(bridgeRootDirectory);
         Files.createDirectories(packingResultRootDirectory);
-        System.out.println("处理案例: " + caseName);
 
         List<BlockRecord> blocks = parseBlocks(nfpResultFile);
         if (blocks.isEmpty()) {
             throw new IOException("NFP 拼接结果中未解析到 block: " + nfpResultFile);
         }
-        System.out.printf("  解析 block: %d 个%n", blocks.size());
 
         double[] plate = readPlate(caseJsonFile);
         double plateW = plate[0];
         double plateH = plate[1];
-        System.out.printf("  板材: %.0f x %.0f%n", plateW, plateH);
 
         Set<String> colors = new LinkedHashSet<>();
         for (BlockRecord block : blocks) {
             colors.add(block.backFrontPriority ? "1" : "0");
         }
-        System.out.printf("  颜色组: %s%n", colors);
 
         Path caseBridgeDir = bridgeRootDirectory.resolve(caseName);
         Files.createDirectories(caseBridgeDir);
 
         Path materialPath = caseBridgeDir.resolve("material.csv");
         writeMaterial(materialPath, plateW, plateH, colors);
-        System.out.println("  写入: " + materialPath);
 
         Path workpiecePath = caseBridgeDir.resolve("workpiece");
         writeWorkpiece(workpiecePath, caseName, blocks);
-        System.out.println("  写入: " + workpiecePath);
 
         Path caseResultDir = packingResultRootDirectory.resolve(caseName);
         Files.createDirectories(caseResultDir);
-        System.out.println("  开始排样...");
-        long start = System.currentTimeMillis();
-
-        String[] summary = LoadingTestRun.runWithImprove(
+        LoadingTestRun.runWithImprove(
                 materialPath.toString(),
                 workpiecePath.toString(),
                 caseResultDir.toString(), nfpTimeMs);
 
-        long elapsed = System.currentTimeMillis() - start;
-        System.out.printf("  排样结束 (%.3fs)%n", elapsed / 1000.0);
-        if (summary != null) {
-            System.out.println("  排样状态: " + summary[8] + ", 完整解: " + summary[9]);
-            System.out.printf("  结果: 工件数量 %s, 容器使用数量 %s, 容器数量 N %s, 平均利用率 Uagv %s, Sp %s, So %s, 耗时 %s%n",
-                    summary[1], summary[2], summary[3], summary[4], summary[5], summary[6], summary[7]);
-        }
-
         Path polygonJsonPath = caseResultDir.resolve("polygons.json");
         writePolygonJson(polygonJsonPath, blocks);
-        System.out.println("  写入: " + polygonJsonPath);
         return caseResultDir;
     }
 
@@ -323,7 +292,9 @@ public class NFPToBeamSearchBridge {
                 new OutputStreamWriter(new FileOutputStream(path.toFile()), StandardCharsets.UTF_8)))) {
             pw.println("Color,Length,Width,Grain");
             for (String color : colors) {
-                pw.printf(Locale.ROOT, "%s,%.0f,%.0f,0%n", color, plateW, plateH);
+                pw.printf(Locale.ROOT, "%s,%s,%s,0%n", color,
+                        BigDecimal.valueOf(plateW).stripTrailingZeros().toPlainString(),
+                        BigDecimal.valueOf(plateH).stripTrailingZeros().toPlainString());
             }
         }
     }
@@ -393,7 +364,7 @@ public class NFPToBeamSearchBridge {
      * 生成多边形 JSON 文件 —— 供独立可视化程序使用。
      *
      * <p>设计理由：
-     * 排样结果 optimized.csv 仅包含放置坐标和外接矩形尺寸，
+     * 排样结果 optimized.csv 记录组块放置、外接尺寸与真实面积，
      * 可视化时需要还原每个 item 的原始多边形形状。
      * 组合 block（UPI 含 "+"）内多个 item 各自独立列出，
      * 可视化程序按 item 在数组中的索引轮换色相，

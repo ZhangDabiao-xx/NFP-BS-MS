@@ -3,13 +3,12 @@ package org.example.beamsearch.application;
 /**
  * 排样阶段使用的固定运行时预算。所有阶段共享同一截止时间，NFP 单独计时。
  *
- * <p>基准程序不读取 JVM 参数。需要调整预算时，统一修改本类的常量，保证所有
- * 案例都在相同条件下求解。</p>
+ * <p>默认预算在本类配置，实验可通过系统属性指定单次运行预算。</p>
  */
 public final class PackingRuntimeConfig {
 
-    /** 保留停用 Agent 的兼容覆盖键；不会主动调用 Agent。内部参数单位仍为毫秒。 */
-    public static final String AGENT_EXPERIMENT_BUDGET_PROPERTY = "nfp.agent.packingBudgetMs";
+    /** 单次排样实验的系统属性覆盖键，单位为毫秒。 */
+    public static final String PACKING_BUDGET_PROPERTY = "packing.experiment.budgetMs";
 
     /** 手动配置入口：单案例完整排样预算，单位为秒（初排、插入、优化及下界均占用）。 */
     public static final long GLOBAL_PACKING_TIME_SECONDS = 300L;
@@ -28,7 +27,7 @@ public final class PackingRuntimeConfig {
 
     /** 实验调用可沿用原有覆盖接口；基准入口未设置覆盖值，使用上方手动配置。 */
     public static long totalSolveTimeMs() {
-        String value = System.getProperty(AGENT_EXPERIMENT_BUDGET_PROPERTY);
+        String value = System.getProperty(PACKING_BUDGET_PROPERTY);
         if (value != null) {
             try {
                 long configured = Long.parseLong(value);

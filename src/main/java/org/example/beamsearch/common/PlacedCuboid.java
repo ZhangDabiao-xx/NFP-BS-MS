@@ -7,6 +7,7 @@ public class PlacedCuboid {
     public int width;
     public Box box;
     public int ortIdx;
+    public PhysicalWorkpiece physicalWorkpiece;
 
     public double getVolume() {
         return box.volume;
@@ -21,11 +22,21 @@ public class PlacedCuboid {
      * @return 真实工件面积（平方毫米）；旧输入缺失该数据时返回矩形面积的平方毫米换算值。
      */
     public double getActualWorkpieceArea() {
+        if (physicalWorkpiece != null) {
+            return physicalWorkpiece.areaMm2();
+        }
+        if (box != null && box.physicalPieceCount() > 0) {
+            throw new IllegalStateException("Missing physical workpiece for " + box.id);
+        }
         if (box != null && Double.isFinite(box.actualWorkpieceArea)
                 && box.actualWorkpieceArea >= 0.0) {
             return box.actualWorkpieceArea;
         }
         return getVolume() / 100.0;
+    }
+
+    public Box copyBoxForPiece() {
+        return box.copyForPiece(physicalWorkpiece);
     }
 
     public PlacedCuboid(int px, int py, int l, int w, Box b, int ortIdx) {
@@ -35,15 +46,20 @@ public class PlacedCuboid {
         width = w;
         box = b;
         this.ortIdx = ortIdx;
+        if (b != null && b.physicalPieceCount() == 1) {
+            physicalWorkpiece = b.physicalPieceAt(0);
+        }
     }
 
     public PlacedCuboid translate(int dx, int dy) {
-        return new PlacedCuboid(x + dx, y + dy, length, width, box, ortIdx);
+        PlacedCuboid translated = new PlacedCuboid(x + dx, y + dy, length, width, box, ortIdx);
+        translated.physicalWorkpiece = physicalWorkpiece;
+        return translated;
     }
 
     @Override
     public PlacedCuboid clone() {
-        return new PlacedCuboid(x, y, length, width, box, ortIdx);
+        return translate(0, 0);
     }
 
     @Override

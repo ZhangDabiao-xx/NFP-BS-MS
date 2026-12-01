@@ -1,9 +1,7 @@
 package org.example.beamsearch.application;
 
 import org.example.beamsearch.common.ExecutionResult;
-import org.example.beamsearch.common.Instance;
 import org.example.beamsearch.common.RepackStatistics;
-import org.example.beamsearch.common.Solution;
 
 import java.io.BufferedWriter;
 import java.io.IOException;
@@ -18,7 +16,7 @@ import java.util.function.LongSupplier;
 
 /**
  * 混合排样的可选收敛记录器，只读取已经提交的完整阶段解。
- * 面积统一使用传入优化的矩形面积（NFP 块外接矩形），不使用原始多边形真实面积。
+ * 面积与利用率按本阶段已放置的物理工件计算。
  *
  * <p>每个案例在当前线程内独立启用，未启用时不创建采样器或输出文件。
  * 搜索中只保存数值，两个阶段都结束后才写 CSV，不改变搜索条件、随机数或提交规则。</p>
@@ -28,9 +26,9 @@ public final class PackingConvergenceRecorder implements AutoCloseable {
     public static final String ORDINARY = "ordinary";
 
     private static final ThreadLocal<PackingConvergenceRecorder> ACTIVE = new ThreadLocal<>();
-    private static final String HEADER = "sequence,elapsed_s,event,board_count,total_rectangle_area,board_area,"
-            + "min_board_utilization,equivalent_board_count,overall_utilization,score_u_squared,"
-            + "best_score_u_squared,attempt_count,partial_transfer_count,board_reduction_count,stop_reason";
+    private static final String HEADER = "sequence,elapsed_s,event,board_count,total_actual_area_mm2,total_board_area_mm2,"
+            + "min_board_utilization,equivalent_board_count,U_act,U_eq,score_equivalent_u_squared,"
+            + "best_score_equivalent_u_squared,attempt_count,partial_transfer_count,board_reduction_count,stop_reason";
 
     /** 参数集中由混合入口传入；步长单位为毫秒，输出按案例名建立子目录。 */
     public record Config(boolean enabled, long sampleIntervalMs, Path outputRoot) {
@@ -76,7 +74,7 @@ public final class PackingConvergenceRecorder implements AutoCloseable {
     }
 
     /** 仅显式命名的混排阶段可以采样，其他入口的原有调用仍返回 null。 */
-    static Stage startStage(String name, Instance instance, ExecutionResult result) {
+    static Stage startStage(String name, ExecutionResult result) {
         PackingConvergenceRecorder recorder = ACTIVE.get();
         if (recorder == null || name == null) {
             return null;
@@ -87,7 +85,7 @@ public final class PackingConvergenceRecorder implements AutoCloseable {
         if (recorder.stages.containsKey(name)) {
             throw new IllegalStateException("当前案例已记录该优化阶段: " + name);
         }
-        Stage stage = new Stage(instance, result, recorder.config.sampleIntervalMs(), recorder.clock);
+        Stage stage = new Stage(result, recorder.config.sampleIntervalMs(), recorder.clock);
         recorder.stages.put(name, stage);
         return stage;
     }
@@ -119,12 +117,12 @@ public final class PackingConvergenceRecorder implements AutoCloseable {
             Stage stage = stages.get(name);
             if (stage == null) {
                 // 阶段不存在时评分留空，绘图程序可以明确跳过，而不是误画为零分。
-                writer.write(String.join(",", "0", "0", "skipped", "0", "", "", "", "", "", "", "",
+                writer.write(String.join(",", "0", "0", "skipped", "0", "", "", "", "", "", "", "", "",
                         "0", "0", "0", skippedReasons.getOrDefault(name, missingReason)));
                 writer.newLine();
             } else {
                 for (int i = 0; i < stage.rows.size(); i++) {
-                    writer.write(stage.rows.get(i).toCsv(i, stage.totalArea, stage.boardArea));
+                    writer.write(stage.rows.get(i).toCsv(i));
                     writer.newLine();
                 }
             }
@@ -136,22 +134,16 @@ public final class PackingConvergenceRecorder implements AutoCloseable {
         private final long intervalNanos;
         private final LongSupplier clock;
         private final long startNanos;
-        private final double totalArea;
-        private final double boardArea;
         private final List<Row> rows = new ArrayList<>();
         private long lastSampleNanos;
         private Metrics current;
         private double bestScore;
 
         // 可注入单调时钟，测试采样间隔时无需休眠，也不依赖机器速度。
-        Stage(Instance instance, ExecutionResult result, long intervalMs, LongSupplier clock) {
+        Stage(ExecutionResult result, long intervalMs, LongSupplier clock) {
             this.intervalNanos = intervalMs > Long.MAX_VALUE / 1_000_000L
                     ? Long.MAX_VALUE : intervalMs * 1_000_000L;
             this.clock = clock;
-            // BeamSearch 长度放大十倍，面积除以 100 后统一为输入的平方毫米。
-            this.boardArea = (double) instance.length * instance.width / 100.0;
-            // 分子固定为传入本阶段的全部矩形面积，包含暂时未排入接收板的物品。
-            this.totalArea = instance.totalBoxVolume / 100.0;
             this.current = measure(result);
             this.bestScore = current.score();
             this.startNanos = clock.getAsLong();
@@ -196,36 +188,33 @@ public final class PackingConvergenceRecorder implements AutoCloseable {
             lastSampleNanos = now;
         }
 
-        /** 所有利用率都使用矩形占用面积；最低矩形利用率板作为计算上的末板。 */
         private Metrics measure(ExecutionResult result) {
-            int count = result.solutions.size();
-            double minimum = Double.POSITIVE_INFINITY;
-            for (Solution board : result.solutions) {
-                minimum = Math.min(minimum, boardArea <= 0.0 ? 0.0 : rectangleArea(board) / boardArea);
-            }
-            minimum = count == 0 ? 0.0 : minimum;
-            double equivalent = count == 0 ? 0.0 : count - 1.0 + minimum;
-            double utilization = equivalent <= 0.0 || boardArea <= 0.0
-                    ? 0.0 : totalArea / (equivalent * boardArea);
-            return new Metrics(count, minimum, equivalent, utilization, utilization * utilization);
-        }
-
-        /** 复用 Solution 已维护的矩形面积和，无需逐件扫描或读取真实面积字段。 */
-        private static double rectangleArea(Solution board) {
-            return Math.max(0.0, board.getBoxesVolume() / 100.0);
+            ExecutionResult metrics = new ExecutionResult();
+            metrics.solutions = result.solutions;
+            metrics.setActualUtilizationMetrics();
+            double minimum = metrics.actualContainerUtilizations.stream()
+                    .mapToDouble(Double::doubleValue).min().orElse(0.0);
+            return new Metrics(metrics.solutions.size(), metrics.actualTotalWorkpieceArea, metrics.actualTotalBoardArea,
+                    minimum, metrics.equivalentContainerCount, metrics.actualAverageUtilization,
+                    metrics.equivalentAverageUtilization);
         }
     }
 
-    private record Metrics(int boards, double minimum, double equivalent, double utilization, double score) { }
+    private record Metrics(int boards, double pieceArea, double boardArea, double minimum, double equivalent,
+                           double actualUtilization, double equivalentUtilization) {
+        double score() {
+            return equivalentUtilization * equivalentUtilization;
+        }
+    }
 
     /** 保存标量快照，后续布局更改不会影响已经采集的历史行。 */
     private record Row(double elapsedSeconds, String event, Metrics metrics, double bestScore,
                        long attempts, long transfers, long reductions, String reason) {
-        String toCsv(int sequence, double totalArea, double boardArea) {
-            return sequence + "," + elapsedSeconds + "," + event + "," + metrics.boards() + "," + totalArea
-                    + "," + boardArea + "," + metrics.minimum() + "," + metrics.equivalent()
-                    + "," + metrics.utilization() + "," + metrics.score() + "," + bestScore
-                    + "," + attempts + "," + transfers + "," + reductions + "," + reason;
+        String toCsv(int sequence) {
+            return sequence + "," + elapsedSeconds + "," + event + "," + metrics.boards() + "," + metrics.pieceArea()
+                    + "," + metrics.boardArea() + "," + metrics.minimum() + "," + metrics.equivalent()
+                    + "," + metrics.actualUtilization() + "," + metrics.equivalentUtilization() + "," + metrics.score()
+                    + "," + bestScore + "," + attempts + "," + transfers + "," + reductions + "," + reason;
         }
     }
 }

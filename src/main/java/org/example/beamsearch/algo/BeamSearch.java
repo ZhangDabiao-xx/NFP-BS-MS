@@ -160,7 +160,11 @@ public class BeamSearch {
             exeResult.solutions.add(exeResult.solution);
             exeResult.boardStates.add(createBoardStateSnapshot(exeResult.solution));
             exeResult.unplacedBoxes = new ArrayList<Box>();
-            System.out.println("Utilization of the " + containerNum + "th large board: " + exeResult.solution.getUtilization() + ", Time taken for this board: "
+            boolean physicalLayout = exeResult.solution.getPlacedCuboid().get(0).physicalWorkpiece != null;
+            System.out.println("Utilization of the " + containerNum + "th large board: "
+                    + (physicalLayout ? 100.0 * exeResult.solution.getActualBoardUtilization()
+                            : exeResult.solution.getUtilization())
+                    + (physicalLayout ? "% (U_b)" : "") + ", Time taken for this board: "
                     + ((PackingDeadline.nowMillis() - start) * 0.001) + "s");
             System.out.println("-------------------------------------------------------------------");
             containerNum++;
@@ -561,6 +565,8 @@ public class BeamSearch {
         for (int type : candidateOrder) {
             while (freeBoxes[type] > 0 && PackingDeadline.nowMillis() < deadlineMillis) {
                 Box candidate = inst.boxes[type];
+                PhysicalWorkpiece physical = candidate.physicalPieceCount() == 0 ? null
+                        : candidate.physicalPieceAt(candidate.physicalPieceCount() - freeBoxes[type]);
                 stats.candidateAttempts++;
                 if (!passesCandidateAreaBound(currentBoard, candidate)) {
                     stats.areaRejections++;
@@ -568,14 +574,14 @@ public class BeamSearch {
                 }
                 stats.directAttempts++;
                 long start = PackingDeadline.nowMillis();
-                BoardStateSnapshot updated = tryDirectInsertion(currentBoard, candidate, deadlineMillis);
+                BoardStateSnapshot updated = tryDirectInsertion(currentBoard, candidate, physical, deadlineMillis);
                 stats.directTimeMs += Math.max(0L, PackingDeadline.nowMillis() - start);
                 if (updated != null) {
                     stats.directSuccesses++;
                 } else if (PackingDeadline.nowMillis() < deadlineMillis) {
                     stats.repackAttempts++;
                     start = PackingDeadline.nowMillis();
-                    updated = repackBoardWithCandidate(currentBoard, candidate, deadlineMillis);
+                    updated = repackBoardWithCandidate(currentBoard, candidate, physical, deadlineMillis);
                     stats.repackTimeMs += Math.max(0L, PackingDeadline.nowMillis() - start);
                     if (updated != null) stats.repackSuccesses++;
                 }
@@ -592,6 +598,12 @@ public class BeamSearch {
      * 固定既有坐标的快速填空；仅使用物品允许方向，并复核新件的边界和不重叠。
      */
     BoardStateSnapshot tryDirectInsertion(BoardStateSnapshot board, Box candidate, long deadlineMillis) {
+        PhysicalWorkpiece physical = candidate.physicalPieceCount() == 1 ? candidate.physicalPieceAt(0) : null;
+        return tryDirectInsertion(board, candidate, physical, deadlineMillis);
+    }
+
+    private BoardStateSnapshot tryDirectInsertion(BoardStateSnapshot board, Box candidate,
+                                                   PhysicalWorkpiece physical, long deadlineMillis) {
         List<Space> spaces = new ArrayList<>(board.getRemainingSpaces());
         spaces.sort(SpaceComparator.getSpaceComparator(inst, 1));
         List<PlacedCuboid> existing = board.getPlacedCuboids();
@@ -611,7 +623,9 @@ public class BeamSearch {
                 }
                 if (overlaps) continue;
                 List<PlacedCuboid> placements = new ArrayList<>(existing);
-                placements.add(new PlacedCuboid(x, y, length, width, candidate, orientation));
+                PlacedCuboid inserted = new PlacedCuboid(x, y, length, width, candidate, orientation);
+                inserted.physicalWorkpiece = physical;
+                placements.add(inserted);
                 return new BoardStateSnapshot(placements,
                         SpaceManager.calculateResidualSpaces(inst.length, inst.width, placements));
             }
@@ -648,6 +662,7 @@ public class BeamSearch {
      */
     private BoardStateSnapshot repackBoardWithCandidate(BoardStateSnapshot board,
                                                         Box candidate,
+                                                        PhysicalWorkpiece physical,
                                                         long candidateDeadlineMillis) {
         if (board == null || candidate == null || PackingDeadline.nowMillis() >= candidateDeadlineMillis) {
             return null;
@@ -659,12 +674,12 @@ public class BeamSearch {
             if (placedCuboid.box == null) {
                 return null;
             }
-            Box copiedBox = placedCuboid.box.copy();
+            Box copiedBox = placedCuboid.copyBoxForPiece();
             copiedBox.count = 1;
             temporaryBoxes.add(copiedBox);
             canonicalBoxes.put(copiedBox, placedCuboid.box);
         }
-        Box copiedCandidate = candidate.copy();
+        Box copiedCandidate = candidate.copyForPiece(physical);
         copiedCandidate.count = 1;
         temporaryBoxes.add(copiedCandidate);
         canonicalBoxes.put(copiedCandidate, candidate);
@@ -684,13 +699,9 @@ public class BeamSearch {
             if (canonicalBox == null) {
                 return null;
             }
-            canonicalPlacements.add(new PlacedCuboid(
-                    placedCuboid.x,
-                    placedCuboid.y,
-                    placedCuboid.length,
-                    placedCuboid.width,
-                    canonicalBox,
-                    placedCuboid.ortIdx));
+            PlacedCuboid restored = placedCuboid.clone();
+            restored.box = canonicalBox;
+            canonicalPlacements.add(restored);
         }
         List<Space> remainingSpaces = SpaceManager.calculateResidualSpaces(
                 inst.length, inst.width, canonicalPlacements);

@@ -6,7 +6,7 @@ import org.example.beamsearch.lb.util.CommonUtil;
 import java.math.BigInteger;
 import java.util.function.BooleanSupplier;
 
-/** Standalone rectangle lower bounds. No dependency on the packing or Agent workflow. */
+/** Standalone rectangle packing lower bounds. */
 public final class RectangleLowerBoundSolver {
     private RectangleLowerBoundSolver() { }
 

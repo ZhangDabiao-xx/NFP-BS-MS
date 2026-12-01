@@ -38,7 +38,7 @@ public final class NfpRoutingConfig {
     }
 
     public static Settings defaults() {
-        // 只用于明确强制路线；不触发现有停用 Agent。
+        // 仅在调用方显式覆盖时强制路线。
         Mode selected = Mode.valueOf(System.getProperty("nfp.route", MODE.name()).toUpperCase(Locale.ROOT));
         return new Settings(selected, IRREGULAR_THRESHOLD, BEAM_WIDTH, 32, 16, 2, 512,
                 Block.MAX_MEMBER_COUNT, CACHE_ESTIMATED_BYTES, 4096, TOTAL_TIME_SECONDS, ROOT_TIME_SECONDS);

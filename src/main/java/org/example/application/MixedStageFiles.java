@@ -33,7 +33,6 @@ final class MixedStageFiles {
         if (!Files.isRegularFile(nfp)) throw new IOException("NFP 拼接结果不存在: " + nfp);
         Path manifest = manifestPath(nfp);
         if (!Files.exists(manifest)) {
-            System.out.println("历史 NFP 无来源清单，将记录本次输入哈希；请确认案例对应关系: " + nfp);
             return false;
         }
         try {

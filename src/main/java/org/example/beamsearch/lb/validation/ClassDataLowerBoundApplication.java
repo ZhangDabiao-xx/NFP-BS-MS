@@ -20,7 +20,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 
-/** Standalone benchmark only: never starts packing, NFP or an Agent. */
+/** Standalone benchmark for rectangle packing lower bounds. */
 public final class ClassDataLowerBoundApplication {
     private ClassDataLowerBoundApplication() { }
 

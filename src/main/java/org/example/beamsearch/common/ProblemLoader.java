@@ -41,9 +41,14 @@ public class ProblemLoader {
     }
 
     public ArrayList<Instance> LoadInstancesFromCsv(boolean considerColor, String outPath) throws IOException {
+        return LoadInstancesFromCsv(considerColor, outPath, false);
+    }
+
+    public ArrayList<Instance> LoadInstancesFromCsv(boolean considerColor, String outPath,
+                                                      boolean trackPhysicalPieces) throws IOException {
         ArrayList<Instance> instances = new ArrayList<Instance>();
         Instance instance = new Instance();
-        ArrayList<Box> unOptimizeBox =  instance.loadFromCsvFile(br, containers);
+        ArrayList<Box> unOptimizeBox =  instance.loadFromCsvFile(br, containers, trackPhysicalPieces);
         br.close();
         if (considerColor) {
             Arrays.sort(instance.boxes, new Comparator<Box>() {

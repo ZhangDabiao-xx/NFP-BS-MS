@@ -45,7 +45,7 @@ public final class RepackStatistics {
     public long neighborhoodExpansions;
     public long neighborhoodResets;
     public int maxReceiverCount;
-    /** 三板统计单独记录，保留原一两板指标供 Agent 对比。 */
+    /** 分别记录三板与一两板重排统计。 */
     public long tripleCandidatesGenerated;
     public long tripleRepackAttempts;
     public long tripleRepackTimeMs;

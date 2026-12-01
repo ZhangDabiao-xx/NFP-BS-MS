@@ -4,6 +4,7 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonParser;
 import org.example.beamsearch.application.NFPToBeamSearchBridge;
 import org.example.beamsearch.application.PackingRuntimeConfig;
+import org.example.beamsearch.application.RunReportWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
@@ -50,12 +51,12 @@ public final class NfpBenchmarkApplication {
         double measuredNfpSeconds = (System.nanoTime() - started) / 1_000_000_000.0;
         if (packingSeconds > 0) {
             Files.writeString(output.resolve("phase.txt"), "PACKING");
-            // 仅此实验进程设置覆盖值，不修改正式入口的 600 秒常量。
-            System.setProperty(PackingRuntimeConfig.AGENT_EXPERIMENT_BUDGET_PROPERTY,
+            // 仅此实验进程设置覆盖值，不修改正式入口的默认预算。
+            System.setProperty(PackingRuntimeConfig.PACKING_BUDGET_PROPERTY,
                     Long.toString(Math.max(1, Math.round(packingSeconds * 1000))));
             Path packed = NFPToBeamSearchBridge.packCase(nfp, input, output.resolve("material"),
                     output.resolve("packing"), Math.round(measuredNfpSeconds * 1000));
-            var report = JsonParser.parseString(Files.readString(packed.resolve("llm/run-report.json"))).getAsJsonObject();
+            var report = JsonParser.parseString(Files.readString(RunReportWriter.reportPath(packed))).getAsJsonObject();
             Map<String, Object> summary = new LinkedHashMap<>();
             summary.put("route", mode); summary.put("nfpSeconds", measuredNfpSeconds);
             summary.put("packingSeconds", report.getAsJsonObject("timingSeconds").get("totalPacking").getAsDouble());

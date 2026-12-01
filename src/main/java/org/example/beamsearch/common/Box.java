@@ -23,12 +23,57 @@ public class Box {
      */
     public double actualWorkpieceArea = Double.NaN;
 
+    private List<PhysicalWorkpiece> physicalPieces = List.of();
+    private List<PhysicalWorkpiece> swappedPhysicalPieces = List.of();
+
     public ArrayList<Queue<String>> ids = new ArrayList<>(Arrays.asList(new LinkedList<String>(), new LinkedList<String>()));
 
     public Box copy() {
         Box copied = new Box(typeNum, count, volume, scoreVolume, sizeVolume, color, name, id, orientId, containerOrientId, variation, size, length, width, ids);
         copied.actualWorkpieceArea = actualWorkpieceArea;
+        copied.physicalPieces = physicalPieces;
+        copied.swappedPhysicalPieces = swappedPhysicalPieces;
         return copied;
+    }
+
+    public Box copyForPiece(PhysicalWorkpiece piece) {
+        Box copied = copy();
+        if (piece != null) {
+            copied.physicalPieces = List.of(piece);
+            copied.swappedPhysicalPieces = List.of();
+        }
+        return copied;
+    }
+
+    public int physicalPieceCount() {
+        return physicalPieces.size() + swappedPhysicalPieces.size();
+    }
+
+    public PhysicalWorkpiece physicalPieceAt(int index) {
+        return index < physicalPieces.size()
+                ? physicalPieces.get(index) : swappedPhysicalPieces.get(index - physicalPieces.size());
+    }
+
+    void registerPhysicalPieces(Box source, boolean swapped) {
+        double area = Double.isFinite(source.actualWorkpieceArea)
+                ? source.actualWorkpieceArea : source.length * source.width;
+        List<PhysicalWorkpiece> copies = swapped ? swappedPhysicalPieces : physicalPieces;
+        if (copies.isEmpty()) {
+            copies = new ArrayList<>();
+            if (swapped) {
+                swappedPhysicalPieces = copies;
+            } else {
+                physicalPieces = copies;
+            }
+        }
+        for (int i = 0; i < source.count; i++) {
+            copies.add(new PhysicalWorkpiece(source.id, area, source.length, source.width, swapped));
+        }
+    }
+
+    void freezePhysicalPieces() {
+        physicalPieces = List.copyOf(physicalPieces);
+        swappedPhysicalPieces = List.copyOf(swappedPhysicalPieces);
     }
 
     public Box() {

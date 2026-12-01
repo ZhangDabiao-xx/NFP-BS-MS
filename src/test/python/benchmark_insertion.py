@@ -2,6 +2,8 @@
 import argparse,concurrent.futures,csv,hashlib,json,subprocess,time
 from pathlib import Path
 
+from packing_report import packing_report_path
+
 ROOT=Path.cwd()
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--output',type=Path,default=Path('data/verification/insertion-20261103'))
@@ -65,7 +67,7 @@ def execute(job):
             try:code=child.wait(timeout=SECONDS+60)
             except subprocess.TimeoutExpired:
                 child.kill();child.wait();status='external_timeout';code=None
-        file=folder/'packing'/name/'llm/run-report.json'
+        file=packing_report_path(folder / 'packing' / name)
         report=json.loads(file.read_text(encoding='utf-8')) if file.exists() else {}
         complete=report.get('complete',False)
         valid=report.get('verification',{}).get('passed',False)

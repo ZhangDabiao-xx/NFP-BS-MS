@@ -1,6 +1,8 @@
 """Repeated 300-second mixed-only comparisons using the user's frozen NFP and historical outputs."""
 import argparse,concurrent.futures,hashlib,json,pathlib,subprocess,time
 
+from packing_report import packing_report_path
+
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--output',type=pathlib.Path,required=True)
 parser.add_argument('--before-jar',type=pathlib.Path,required=True)
@@ -17,7 +19,7 @@ def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()
 cases=[]
 for source in sorted((root/'data/testData').glob('*.json')):
     name=source.stem;stage=json.loads((reference/name/'stage-inputs.json').read_text())
-    nfp=pathlib.Path(stage['nfpFile']);report=json.loads((reference/name/'llm/run-report.json').read_text())
+    nfp=pathlib.Path(stage['nfpFile']);report=json.loads(packing_report_path(reference / name).read_text())
     if digest(source)!=stage['caseSha256'] or digest(nfp)!=stage['nfpSha256']:raise ValueError('Frozen source mismatch: '+name)
     cases.append(dict(case=name,input=str(source),nfp=str(nfp),input_sha256=digest(source),nfp_sha256=digest(nfp),
         reference_report=report,reference_stage=stage))
@@ -44,12 +46,15 @@ def run_pair(job):
             try:code=child.wait(timeout=args.seconds+60)
             except subprocess.TimeoutExpired:child.kill();child.wait();code=None;status='external_timeout'
         folder=directory/name;folder.mkdir(parents=True,exist_ok=True)
-        file=folder/'llm/run-report.json';report=json.loads(file.read_text()) if file.exists() else {}
+        file=packing_report_path(folder);report=json.loads(file.read_text()) if file.exists() else {}
+        old_schema=report.get('schemaVersion','1.0').startswith('1.')
+        average=report.get('actualAverageUtilization')
         row=dict(case=name,repeat=repeat,version=version,status=status,exit_code=code,wall_seconds=round(time.monotonic()-started,3),
             jar_sha256=digest(jar),complete=report.get('complete',False),valid=report.get('verification',{}).get('passed',False),
             Np=report.get('priorityBoardCount'),Nb=report.get('boardCount'),unplaced=report.get('unplacedWorkpieceCount'),
             timing=report.get('timingSeconds',{}),repack=report.get('repackMonitoring',{}),
-            equivalent=report.get('equivalentContainerCount'),utilization=report.get('actualAverageUtilization'))
+            equivalent=report.get('equivalentContainerCount'),U_act=report.get('U_act',None if old_schema else average),
+            U_eq=report.get('U_eq',report.get('equivalentAverageUtilization',average if old_schema else None)))
         (folder/'measurement.json').write_text(json.dumps(row,indent=2),encoding='utf-8');print(json.dumps(row),flush=True);rows.append(row)
         if code!=0:raise RuntimeError(f'Run failed: {name}/{repeat}/{version}; see console log')
     return rows

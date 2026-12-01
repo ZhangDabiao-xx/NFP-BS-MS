@@ -34,21 +34,21 @@ class PackingConvergenceRecorderTest {
         assertNull(PackingConvergenceRecorder.openCase(
                 new PackingConvergenceRecorder.Config(false, 1000, root), "case"));
         Instance instance = rectangles("1", 6, 4, 6);
-        assertNull(PackingConvergenceRecorder.startStage("priority", instance, seed(instance, 2, 2, 2)));
+        assertNull(PackingConvergenceRecorder.startStage("priority", seed(instance, 2, 2, 2)));
         assertFalse(Files.exists(root));
     }
 
     @Test
-    void usesRectangleAreaKeepsBestScoreAndHonorsTimeStep() throws IOException {
+    void usesPhysicalAreaKeepsBestScoreAndHonorsTimeStep() throws IOException {
         Instance instance = rectangles("1", 4, 3, 8);
-        // 外接矩形为 12，真实多边形面积为 10，确保收敛评分不再使用真实面积。
+        // 外接矩形为 12，真实多边形面积为 10，用于验证收敛统计的真实面积口径。
         instance.boxes[0].actualWorkpieceArea = 10.0;
         ExecutionResult initial = seed(instance, 2, 2, 2, 2);
         AtomicLong clock = new AtomicLong();
         try (PackingConvergenceRecorder ignored = PackingConvergenceRecorder.openCase(
                 new PackingConvergenceRecorder.Config(true, 1000, directory), "sampling", clock::get)) {
             PackingConvergenceRecorder.Stage stage =
-                    PackingConvergenceRecorder.startStage("priority", instance, initial);
+                    PackingConvergenceRecorder.startStage("priority", initial);
             RepackStatistics statistics = new RepackStatistics();
             clock.set(500_000_000L);
             stage.sampleIfDue(statistics); // 不到一步，不应生成常规采样行。
@@ -70,19 +70,19 @@ class PackingConvergenceRecorderTest {
         List<Map<String, String>> rows = read("sampling", "priority");
         assertEquals(List.of("initial", "sample", "board_reduction", "partial_transfer", "end"),
                 rows.stream().map(row -> row.get("event")).toList());
-        assertEquals(96.0, value(rows.get(0), "total_rectangle_area"));
-        assertFalse(rows.get(0).containsKey("total_actual_area"));
-        assertEquals(100.0, value(rows.get(0), "board_area"));
-        assertEquals(0.24, value(rows.get(0), "min_board_utilization"), 1e-12);
-        assertEquals(3.24, value(rows.get(0), "equivalent_board_count"), 1e-12);
-        assertEquals(96.0 / 324.0, value(rows.get(0), "overall_utilization"), 1e-12);
-        assertEquals(Math.pow(96.0 / 324.0, 2), value(rows.get(0), "score_u_squared"), 1e-12);
+        assertEquals(80.0, value(rows.get(0), "total_actual_area_mm2"));
+        assertEquals(0.2, value(rows.get(0), "U_act"), 1e-12);
+        assertEquals(400.0, value(rows.get(0), "total_board_area_mm2"));
+        assertEquals(0.20, value(rows.get(0), "min_board_utilization"), 1e-12);
+        assertEquals(3.20, value(rows.get(0), "equivalent_board_count"), 1e-12);
+        assertEquals(80.0 / 320.0, value(rows.get(0), "U_eq"), 1e-12);
+        assertEquals(Math.pow(80.0 / 320.0, 2), value(rows.get(0), "score_equivalent_u_squared"), 1e-12);
         assertEquals(1.0, value(rows.get(1), "elapsed_s"));
         assertEquals("5", rows.get(1).get("attempt_count"));
         Map<String, String> end = rows.get(rows.size() - 1);
         assertEquals(2.5, value(end, "elapsed_s"));
-        assertEquals(Math.pow(96.0 / 324.0, 2), value(end, "score_u_squared"), 1e-12);
-        assertTrue(value(end, "best_score_u_squared") > value(end, "score_u_squared"));
+        assertEquals(Math.pow(80.0 / 320.0, 2), value(end, "score_equivalent_u_squared"), 1e-12);
+        assertTrue(value(end, "best_score_equivalent_u_squared") > value(end, "score_equivalent_u_squared"));
         assertEquals("time_limit_reached", end.get("stop_reason"));
         assertEquals("skipped", read("sampling", "ordinary").get(0).get("event"));
         // 采集不修改现有指标或消耗输出使用的 ID 队列。
@@ -91,7 +91,7 @@ class PackingConvergenceRecorderTest {
     }
 
     @Test
-    void realRepackRecordsRectangleScoresWithoutChangingActualAreaReport() throws IOException {
+    void realRepackRecordsTheSameMaterialMetricsAsTheFinalReport() throws IOException {
         Instance instance = rectangles("1", 6, 4, 6);
         instance.boxes[0].actualWorkpieceArea = 12.0;
         ExecutionResult result;
@@ -109,13 +109,14 @@ class PackingConvergenceRecorderTest {
         Map<String, String> end = rows.get(rows.size() - 1);
         assertEquals("3", end.get("board_count"));
         assertEquals("lower_bound_reached_after_reduction", end.get("stop_reason"));
-        // 三张板各放两个 6x4 矩形：最低矩形利用率 0.48，等效板数 2.48。
-        assertEquals(144.0 / 248.0, value(end, "overall_utilization"), 1e-12);
-        assertEquals(Math.pow(144.0 / 248.0, 2), value(end, "score_u_squared"), 1e-12);
-        assertTrue(rows.stream().allMatch(row -> value(row, "total_rectangle_area") == 144.0));
+        // 三张板各放两件，真实单件面积为 12，等效板数为 2.24。
+        assertEquals(72.0 / 224.0, value(end, "U_eq"), 1e-12);
+        assertEquals(Math.pow(72.0 / 224.0, 2), value(end, "score_equivalent_u_squared"), 1e-12);
+        assertTrue(rows.stream().allMatch(row -> value(row, "total_actual_area_mm2") == 72.0));
         // 最终结果的真实面积指标仍按每件 12 计算，不受 CSV 口径调整影响。
         assertEquals(72.0, result.actualTotalWorkpieceArea, 1e-12);
-        assertEquals(72.0 / 224.0, result.actualAverageUtilization, 1e-12);
+        assertEquals(72.0 / 300.0, result.actualAverageUtilization, 1e-12);
+        assertEquals(result.equivalentAverageUtilization, value(end, "U_eq"), 1e-12);
     }
 
     @Test
@@ -128,15 +129,15 @@ class PackingConvergenceRecorderTest {
             assertEquals(1, result.priorityBoardCount);
             assertEquals(2, result.ordinaryBoardCount);
         }
-        assertEquals(100.0, value(read("mixed", "priority").get(0), "total_rectangle_area"));
-        assertEquals(200.0, value(read("mixed", "ordinary").get(0), "total_rectangle_area"));
+        assertEquals(100.0, value(read("mixed", "priority").get(0), "total_actual_area_mm2"));
+        assertEquals(200.0, value(read("mixed", "ordinary").get(0), "total_actual_area_mm2"));
         Instance instance = rectangles("1", 6, 4, 6);
         try (PackingConvergenceRecorder ignored = PackingConvergenceRecorder.openCase(
                 new PackingConvergenceRecorder.Config(true, 1000, directory), "legacy")) {
             GlobalRepackOptimizer.optimize(instance, seed(instance, 2, 2, 2), 1000, 3);
         }
         assertEquals("skipped", read("legacy", "priority").get(0).get("event"));
-        assertEquals("", read("legacy", "priority").get(0).get("score_u_squared"));
+        assertEquals("", read("legacy", "priority").get(0).get("score_equivalent_u_squared"));
     }
 
     private List<Map<String, String>> read(String caseName, String stage) throws IOException {

@@ -9,6 +9,8 @@ import json
 import math
 from pathlib import Path
 
+from packing_report import packing_report_path
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('directory', type=Path)
 parser.add_argument('--reference', type=Path, default=Path('data/verification/nfp-large-20261103/forced-legacy-final-verified/equivalence.json'))
@@ -123,7 +125,7 @@ if incomplete:
               '| --- | --- | ---: | ---: | ---: | ---: |']
     for row in incomplete:
         case = row['case']
-        path = directory / case / 'LARGE_SCALE' / 'packing' / case / 'llm/run-report.json'
+        path = packing_report_path(directory / case / 'LARGE_SCALE' / 'packing' / case)
         if not path.exists():
             continue
         report = json.loads(path.read_text(encoding='utf-8'))

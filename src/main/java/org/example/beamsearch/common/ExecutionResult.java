@@ -66,8 +66,13 @@ public class ExecutionResult {
     public double actualTotalWorkpieceArea;
     /** 等效容器数量 N = Nb - 1 + min(U)，其中 Nb 为实际使用容器数。 */
     public double equivalentContainerCount;
-    /** 基于真实工件面积和等效容器数量的平均利用率 Uagv，取值为 [0, 1]。 */
+    /** Actual material utilization over the full area of the used boards. */
     public double actualAverageUtilization;
+    public double equivalentAverageUtilization;
+    public double actualTotalBoardArea;
+    public double equivalentTotalBoardArea;
+    public double inputActualWorkpieceArea;
+    public double unplacedActualWorkpieceArea;
 
 
     public void setAvgUtilization() {
@@ -82,44 +87,37 @@ public class ExecutionResult {
                 : 100 * (totalWorkArea / totalBoardArea);
     }
 
-    /**
-     * 计算不参与求解的真实面积统计指标 U、N 与 Uagv。
-     *
-     * <p>U 使用 NFP block 内所有原始多边形面积之和，不使用矩形外接框面积；
-     * N 按 {@code Nb - 1 + min(U)} 计算；Uagv 按 {@code sum(s)/(N*W*H)}
-     * 计算。当前优先/普通件混合流程已验证所有容器尺寸相同，因此 W*H 取
-     * 最终容器的共同面积。该方法只更新统计字段，不改变任何排样决策。</p>
-     */
+    /** Reports the two material utilization ratios for the current (possibly partial) layout. */
     public void setActualUtilizationMetrics() {
+        setActualUtilizationMetrics(true);
+    }
+
+    public void setActualUtilizationMetrics(boolean mixedPacking) {
         actualContainerUtilizations.clear();
         actualTotalWorkpieceArea = 0.0;
-        double boardArea = 0.0;
+        actualTotalBoardArea = 0.0;
         double minimumUtilization = Double.POSITIVE_INFINITY;
+        double boardArea = 0.0;
 
         for (Solution solution : solutions) {
-            double actualArea = 0.0;
-            for (PlacedCuboid placedCuboid : solution.getPlacedCuboid()) {
-                actualArea += Math.max(0.0, placedCuboid.getActualWorkpieceArea());
-            }
-            actualTotalWorkpieceArea += actualArea;
-            // BeamSearch 内部坐标按长度放大 10 倍，面积需除以 100 后才与
-            // NFP 顶点计算出的平方毫米真实面积处于同一单位。
-            double containerArea = Math.max(0.0, solution.getContainerArea() / 100.0);
-            if (boardArea <= 0.0 && containerArea > 0.0) {
+            double pieceArea = solution.getActualWorkpieceArea();
+            double containerArea = mixedPacking
+                    ? solution.getInst().getBoardAreaMm2() : solution.getContainerArea() / 100.0;
+            if (boardArea == 0.0) {
                 boardArea = containerArea;
             }
-            double utilization = containerArea <= 0.0 ? 0.0 : actualArea / containerArea;
+            actualTotalWorkpieceArea += pieceArea;
+            actualTotalBoardArea += containerArea;
+            double utilization = containerArea > 0.0 ? pieceArea / containerArea : 0.0;
             actualContainerUtilizations.add(utilization);
             minimumUtilization = Math.min(minimumUtilization, utilization);
         }
 
-        int containerCount = solutions.size();
-        equivalentContainerCount = containerCount == 0
-                ? 0.0
-                : containerCount - 1.0 + minimumUtilization;
-        actualAverageUtilization = equivalentContainerCount <= 0.0 || boardArea <= 0.0
-                ? 0.0
-                : actualTotalWorkpieceArea / (equivalentContainerCount * boardArea);
+        equivalentContainerCount = solutions.isEmpty() ? 0.0 : solutions.size() - 1.0 + minimumUtilization;
+        equivalentTotalBoardArea = equivalentContainerCount * boardArea;
+        actualAverageUtilization = actualTotalBoardArea > 0.0
+                ? actualTotalWorkpieceArea / actualTotalBoardArea : 0.0;
+        equivalentAverageUtilization = equivalentTotalBoardArea > 0.0
+                ? actualTotalWorkpieceArea / equivalentTotalBoardArea : 0.0;
     }
 }
-

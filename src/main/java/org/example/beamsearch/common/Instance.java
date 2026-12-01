@@ -16,6 +16,20 @@ public class Instance implements Serializable, Comparable<Instance> {
     public int totalBoxCount = 0;
     public double totalBoxVolume = 0;
     public Box[] boxes = null;
+    private double boardLengthMm;
+    private double boardWidthMm;
+
+    public double getBoardLengthMm() {
+        return boardLengthMm > 0.0 ? boardLengthMm : length / 10.0;
+    }
+
+    public double getBoardWidthMm() {
+        return boardWidthMm > 0.0 ? boardWidthMm : width / 10.0;
+    }
+
+    public double getBoardAreaMm2() {
+        return getBoardLengthMm() * getBoardWidthMm();
+    }
 
     public Instance() {
     }
@@ -23,6 +37,8 @@ public class Instance implements Serializable, Comparable<Instance> {
     public Instance(ArrayList<Box> oldBoxs, Container container) {
         this.length = container.length;
         this.width = container.width;
+        boardLengthMm = container.lengthMm;
+        boardWidthMm = container.widthMm;
 
         typeCount = oldBoxs.size();
         totalBoxCount = 0;
@@ -40,6 +56,8 @@ public class Instance implements Serializable, Comparable<Instance> {
     public Instance(Instance inst, ArrayList<Box> oldBoxs) {
         this.length = inst.length;
         this.width = inst.width;
+        boardLengthMm = inst.boardLengthMm;
+        boardWidthMm = inst.boardWidthMm;
         typeCount = oldBoxs.size();
         totalBoxCount = oldBoxs.size();
         totalBoxVolume = 0;
@@ -53,6 +71,11 @@ public class Instance implements Serializable, Comparable<Instance> {
     }
 
     public ArrayList<Box> loadFromCsvFile(BufferedReader br, HashMap<String, Container> containers) throws IOException {
+        return loadFromCsvFile(br, containers, false);
+    }
+
+    ArrayList<Box> loadFromCsvFile(BufferedReader br, HashMap<String, Container> containers,
+                                   boolean trackPhysicalPieces) throws IOException {
         ArrayList<Box> notopimized = new ArrayList<>();
         ArrayList<Box> boxs = new ArrayList<Box>();
         int type = 1;
@@ -63,6 +86,11 @@ public class Instance implements Serializable, Comparable<Instance> {
             List<String> lineData = Arrays.asList(line.split(","));
             Box box = new Box();
             box.initializeWitColorFromCsv(lineData, containers, type);
+            if (trackPhysicalPieces && lineData.size() > 8 && !lineData.get(8).isBlank()
+                    && (!Double.isFinite(box.actualWorkpieceArea) || box.actualWorkpieceArea <= 0.0)
+                    && box.volume > 0.0) {
+                throw new IOException("Invalid actual area for workpiece " + box.id);
+            }
             if(box.volume == -1.0) {
                 line = br.readLine();
                 continue;
@@ -93,7 +121,12 @@ public class Instance implements Serializable, Comparable<Instance> {
             }
             if (-1 != found) {
                 int count = box.count;
-                if(box.size[0] == boxs.get(found).size[0] && box.size[1] == boxs.get(found).size[1]) {
+                Box representative = boxs.get(found);
+                boolean swapped = box.size[0] != representative.size[0] || box.size[1] != representative.size[1];
+                if (trackPhysicalPieces) {
+                    representative.registerPhysicalPieces(box, swapped);
+                }
+                if (!swapped) {
                     for (int i = 0; i < count; i++) {
                         boxs.get(found).ids.get(0).offer(box.id);
                     }
@@ -106,6 +139,9 @@ public class Instance implements Serializable, Comparable<Instance> {
                 totalBoxCount += box.count;
             } else {
                 totalBoxCount += box.count;
+                if (trackPhysicalPieces) {
+                    box.registerPhysicalPieces(box, false);
+                }
                 int count = box.count;
                 for (int i = 0; i < count; i++) {
                     box.ids.get(0).offer(box.id);
@@ -121,6 +157,9 @@ public class Instance implements Serializable, Comparable<Instance> {
         boxes = new Box[boxs.size()];
         for (int i = 0; i < boxs.size(); i++) {
             boxes[i] = boxs.get(i);
+            if (trackPhysicalPieces) {
+                boxes[i].freezePhysicalPieces();
+            }
             totalBoxCount += boxes[i].count;
             totalBoxVolume += boxes[i].volume * boxes[i].count;
         }

@@ -7,7 +7,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
 
-/** 只在混排基准入口分流；原 BatchBlockStitcher 和停用 Agent 直接调用方式保持不变。 */
+/** 按几何非矩形数量选择基准 NFP 拼接路线。 */
 public final class NfpStitchingRouter {
     private NfpStitchingRouter() { }
 
@@ -27,8 +27,6 @@ public final class NfpStitchingRouter {
         String name = input.getFileName().toString().replaceFirst("(?i)\\.json$", "");
         Files.createDirectories(output);
         NfpRunMetrics metrics = new NfpRunMetrics(mode.name());
-        System.out.printf(Locale.ROOT, "NFP route=%s, geometric irregular=%d, threshold=%d%n",
-                mode, irregular, settings.threshold());
         try {
             if (mode == NfpRoutingConfig.Mode.LEGACY) {
                 // 强制旧路线调用原方法，不重排输入、不改变宽度、不启用新缓存/新停止条件。
@@ -54,9 +52,8 @@ public final class NfpStitchingRouter {
         } finally {
             metrics.close();
             metrics.write(output.resolve(name + ".nfp-report.json"), settings, irregular);
-            System.out.printf(Locale.ROOT, "NFP elapsed=%.3fs, sampled peak heap=%.2fMiB, cache peak entries=%d%n",
-                    metrics.elapsedSeconds, ((Number) metrics.values().get("sampledPeakHeapBytes")).doubleValue() / 1048576.0,
-                    metrics.peakCacheEntries);
+            System.out.printf(Locale.ROOT, "NFP %s | 路线=%s | 非矩形=%d | 时间=%.3fs | 状态=%s%n",
+                    name, mode, irregular, metrics.elapsedSeconds, metrics.stopReason);
         }
     }
 

@@ -53,7 +53,7 @@
 
     <build>
         <plugins>
-            <!-- 默认执行确定性的基准求解入口；Agent 与可视化均通过 -Dexec.mainClass 显式指定。 -->
+            <!-- 默认执行完整混排入口；其他入口通过 -Dexec.mainClass 显式指定。 -->
             <plugin>
                 <groupId>org.codehaus.mojo</groupId>
                 <artifactId>exec-maven-plugin</artifactId>

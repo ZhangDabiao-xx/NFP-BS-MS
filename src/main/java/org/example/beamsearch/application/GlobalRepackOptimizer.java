@@ -117,7 +117,7 @@ public final class GlobalRepackOptimizer {
             validateBoundedResult(instance, result, lowerBound);
         }
         PackingConvergenceRecorder.Stage progress =
-                PackingConvergenceRecorder.startStage(progressStage, instance, result);
+                PackingConvergenceRecorder.startStage(progressStage, result);
         if (lowerBound > 0 && boardCountBefore == lowerBound) {
             statistics.stopReason = "lower_bound_reached_before_optimization";
             System.out.println("Packing lower bound reached before optimization: " + lowerBound + " boards.");

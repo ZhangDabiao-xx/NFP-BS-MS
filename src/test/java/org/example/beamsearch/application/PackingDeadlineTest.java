@@ -204,7 +204,13 @@ class PackingDeadlineTest {
             System.setOut(original);
         }
         String total = Files.readString(output.resolve("total.txt"));
-        String console = bytes.toString(java.nio.charset.StandardCharsets.UTF_8);
+        List<String> console = bytes.toString(java.nio.charset.StandardCharsets.UTF_8).lines().toList();
+        assertEquals(2, console.size());
+        assertTrue(console.get(0).contains("TIMEOUT"));
+        assertTrue(console.get(0).contains("0/2"));
+        assertTrue(console.get(0).contains("U_act="));
+        assertTrue(console.get(0).contains("U_eq="));
+        assertEquals("阶段耗时 | 优先件初排+优化=0.000s | 插入=0.000s | 普通件初排+优化=0.000s", console.get(1));
         assertTrue(total.contains("Packing status: TIMEOUT"));
         assertTrue(total.contains("Complete feasible packing: false"));
         assertTrue(total.contains("Unplaced workpieces: 2"));
@@ -213,7 +219,6 @@ class PackingDeadlineTest {
                 "Ordinary solve time: 0.000s", "Ordinary optimize time: 0.000s",
                 "Global packing time limit: 0.000s")) {
             assertTrue(total.contains(line), line);
-            assertTrue(console.contains(line), line);
         }
         assertEquals(1, Files.readAllLines(output.resolve("optimized.csv")).size());
     }

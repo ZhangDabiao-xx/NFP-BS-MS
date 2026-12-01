@@ -1,5 +1,7 @@
 """Audit repeated priority-stop runs and compare them with both replay controls and historical results."""
 import argparse,collections,csv,hashlib,json,pathlib,statistics
+
+from packing_report import packing_report_path
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('directory',type=pathlib.Path)
 parser.add_argument('--partial',action='store_true')
@@ -8,7 +10,7 @@ def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()
 def readcsv(path):
     with path.open(encoding='utf-8-sig') as stream:return list(csv.DictReader(stream,skipinitialspace=True))
 def audit(folder,material):
-    errors=[];report=json.loads((folder/'llm/run-report.json').read_text())
+    errors=[];report=json.loads(packing_report_path(folder).read_text())
     definitions={};expected=collections.Counter()
     for item in readcsv(material/'workpiece'):definitions[item['UPI']]=item;expected[item['UPI']]+=int(item['Qty'])
     plate=readcsv(material/'material.csv')[0];bw=int(float(plate['Length'])*10);bh=int(float(plate['Width'])*10)

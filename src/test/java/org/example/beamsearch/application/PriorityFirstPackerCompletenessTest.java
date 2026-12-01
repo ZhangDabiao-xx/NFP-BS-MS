@@ -30,15 +30,15 @@ class PriorityFirstPackerCompletenessTest {
                 "batch,priority,10,1,60,60,0,0,3600",
                 "batch,ordinary-fixed,1,0,40,20,0,0,800",
                 "batch,ordinary-rotating,1,0,20,40,0,1,800", ""));
-        String previousBudget = System.getProperty(PackingRuntimeConfig.AGENT_EXPERIMENT_BUDGET_PROPERTY);
-        System.setProperty(PackingRuntimeConfig.AGENT_EXPERIMENT_BUDGET_PROPERTY, "3000");
+        String previousBudget = System.getProperty(PackingRuntimeConfig.PACKING_BUDGET_PROPERTY);
+        System.setProperty(PackingRuntimeConfig.PACKING_BUDGET_PROPERTY, "3000");
         try {
             LoadingTestRun.runWithImprove(material.toString(), workpieces.toString(), output.toString());
         } finally {
             if (previousBudget == null) {
-                System.clearProperty(PackingRuntimeConfig.AGENT_EXPERIMENT_BUDGET_PROPERTY);
+                System.clearProperty(PackingRuntimeConfig.PACKING_BUDGET_PROPERTY);
             } else {
-                System.setProperty(PackingRuntimeConfig.AGENT_EXPERIMENT_BUDGET_PROPERTY, previousBudget);
+                System.setProperty(PackingRuntimeConfig.PACKING_BUDGET_PROPERTY, previousBudget);
             }
         }
         assertEquals(13, Files.readAllLines(output.resolve("optimized.csv")).size());
@@ -49,7 +49,7 @@ class PriorityFirstPackerCompletenessTest {
         assertFalse(log.contains("scope=priority_rectangles,"));
         assertFalse(log.contains("Packing lower bound reached"));
         assertFalse(log.contains("Rectangle case lower bound="));
-        var report = JsonParser.parseString(Files.readString(output.resolve("llm/run-report.json")))
+        var report = JsonParser.parseString(Files.readString(output.resolve("report/run-report.json")))
                 .getAsJsonObject();
         assertFalse(report.has("rectangleLowerBound"));
         assertTrue(report.has("priorityTimeAllocation"));
@@ -80,15 +80,15 @@ class PriorityFirstPackerCompletenessTest {
                 "batch,ordinary-3,1,0,40,20,0,0,800",
                 ""));
 
-        String previousBudget = System.getProperty(PackingRuntimeConfig.AGENT_EXPERIMENT_BUDGET_PROPERTY);
-        System.setProperty(PackingRuntimeConfig.AGENT_EXPERIMENT_BUDGET_PROPERTY, "3000");
+        String previousBudget = System.getProperty(PackingRuntimeConfig.PACKING_BUDGET_PROPERTY);
+        System.setProperty(PackingRuntimeConfig.PACKING_BUDGET_PROPERTY, "3000");
         try {
             LoadingTestRun.runWithImprove(material.toString(), workpieces.toString(), output.toString());
         } finally {
             if (previousBudget == null) {
-                System.clearProperty(PackingRuntimeConfig.AGENT_EXPERIMENT_BUDGET_PROPERTY);
+                System.clearProperty(PackingRuntimeConfig.PACKING_BUDGET_PROPERTY);
             } else {
-                System.setProperty(PackingRuntimeConfig.AGENT_EXPERIMENT_BUDGET_PROPERTY, previousBudget);
+                System.setProperty(PackingRuntimeConfig.PACKING_BUDGET_PROPERTY, previousBudget);
             }
         }
 
@@ -101,7 +101,7 @@ class PriorityFirstPackerCompletenessTest {
         assertTrue(log.contains("Initial-packing policy"));
         assertTrue(log.contains("Stage: ordinary_insertion"));
         assertFalse(log.contains("Rectangle case lower bound="));
-        assertFalse(JsonParser.parseString(Files.readString(output.resolve("llm/run-report.json")))
+        assertFalse(JsonParser.parseString(Files.readString(output.resolve("report/run-report.json")))
                 .getAsJsonObject().has("rectangleLowerBound"));
     }
 }

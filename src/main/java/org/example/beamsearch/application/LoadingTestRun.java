@@ -67,20 +67,19 @@ public class LoadingTestRun {
     private static String[] runPacking(String materialInPath, String workPieceInPath, String outPath,
                                        Boolean rectangleRotation, long nfpTimeMs) throws IOException {
         long startTime = System.currentTimeMillis();
-        // 每次调用独立读取总预算，旧 Agent 覆盖入口保留但不主动启用。
         long totalSolveTimeMs = PackingRuntimeConfig.totalSolveTimeMs();
 
         ProblemLoader problemLoader = new ProblemLoader(workPieceInPath);
         problemLoader.loadContainer(materialInPath);
-        ArrayList<Instance> instances = problemLoader.LoadInstancesFromCsv(true, outPath);
+        boolean mixedPacking = rectangleRotation == null;
+        ArrayList<Instance> instances = problemLoader.LoadInstancesFromCsv(true, outPath, mixedPacking);
         if (instances.size() == 0) {
             if (rectangleRotation != null) {
                 throw new IOException("纯矩形案例没有完整的可排样工件，不能计算案例下界。");
             }
+            System.err.println("没有可排样工件: " + workPieceInPath);
             return null;
         }
-
-        System.out.println("Start " + workPieceInPath + "," + " numOfColor " + instances.size());
         PrintStream oldout = System.out;
         Path oPath = Paths.get(outPath);
         String logPath = oPath.resolve("optimized.log").toString().replace("\\", "/");
@@ -127,19 +126,27 @@ public class LoadingTestRun {
         exeResult.nfpTimeMs = Math.max(0L, nfpTimeMs);
         // 保留原近似矩形利用率，同时额外计算真实多边形面积口径的 U、N、Uagv。
         exeResult.setAvgUtilization();
-        exeResult.setActualUtilizationMetrics();
+        boolean mixedPacking = rectangleRotation == null;
+        exeResult.setActualUtilizationMetrics(mixedPacking);
+        if (mixedPacking) {
+            verifyPhysicalAreas(instances, exeResult, numOfWorkpiece);
+        }
 
         int containerCount = exeResult.solutions.size();
         PrintWriter pw;
 
         String optimizedPath = oPath.resolve("optimized.csv").toString().replace("\\", "/");
         pw = new PrintWriter(new BufferedWriter(new OutputStreamWriter(new FileOutputStream(optimizedPath), StandardCharsets.UTF_8)));
-        pw.println("BatchNo, BoardNo, Color, UPI, X, Y, R, L, W, Area, Type, SubCode");
+        pw.println("BatchNo, BoardNo, Color, UPI, X, Y, R, L, W, "
+                + (mixedPacking ? "ActualArea_mm2" : "Area") + ", Type, SubCode");
 
         PrintWriter pwStatistics;
         String statisticsPath = oPath.resolve("statistics.csv").toString().replace("\\", "/");
         pwStatistics = new PrintWriter(new BufferedWriter(new OutputStreamWriter(new FileOutputStream(statisticsPath), StandardCharsets.UTF_8)));
-        pwStatistics.println("BatchNo, BoardNo, Color, Specification, BoardArea, WorkPiecesQty, WorkPiecesArea, Ratio, OddArea, PriorityQty, OrdinaryQty, PriorityArea, OrdinaryArea");
+        pwStatistics.println(mixedPacking
+                ? "BatchNo,BoardNo,Color,Specification_mm,BoardArea_mm2,WorkPiecesQty,WorkPiecesArea_mm2,"
+                        + "U_b_percent,OddArea_mm2,PriorityQty,OrdinaryQty,PriorityArea_mm2,OrdinaryArea_mm2"
+                : "BatchNo, BoardNo, Color, Specification, BoardArea, WorkPiecesQty, WorkPiecesArea, Ratio, OddArea, PriorityQty, OrdinaryQty, PriorityArea, OrdinaryArea");
 
         File dir = oPath.resolve("orderId").toFile();
         if (dir.exists()) {
@@ -162,8 +169,16 @@ public class LoadingTestRun {
                     orient = 0;
                 }
 
-                String id = p.box.ids.get(0).poll();
-                if (id == null) {
+                String id;
+                if (mixedPacking) {
+                    PhysicalWorkpiece piece = p.physicalWorkpiece;
+                    id = piece.id();
+                    rawL = piece.lengthMm();
+                    rawW = piece.widthMm();
+                    if (piece.swapped()) {
+                        orient = orient == 0 ? 90 : 0;
+                    }
+                } else if ((id = p.box.ids.get(0).poll()) == null) {
                     id = p.box.ids.get(1).poll();
                     if (orient == 0) {
                         orient = 90;
@@ -186,16 +201,27 @@ public class LoadingTestRun {
 
                 pw.println(p.box.name + "," + (j + 1) + "," + p.box.color + "," + id + ","
                         + p.x + "," + p.y + "," + orient + "," + rawL
-                        + "," + rawW + "," + p.box.volume + ",0,0");
+                        + "," + rawW + "," + (mixedPacking ? p.getActualWorkpieceArea() : p.box.volume) + ",0,0");
                 pw.flush();
             }
 
 
-            FileWriter fw = new FileWriter(new File(dir, "container" + (j + 1) + ".txt"));
-            fw.write(exeResult.solutions.get(j).toString());
-            fw.write("Actual workpiece utilization U: "
-                    + formatPercent(exeResult.actualContainerUtilizations.get(j)) + "%\n");
-            fw.close();
+            Solution board = exeResult.solutions.get(j);
+            try (FileWriter fw = new FileWriter(new File(dir, "container" + (j + 1) + ".txt"))) {
+                if (mixedPacking) {
+                    PrintWriter boardWriter = new PrintWriter(fw);
+                    writePhysicalBoard(boardWriter, board, j + 1);
+                    boardWriter.println("Placement coordinates (0.1 mm): x y length width");
+                    for (PlacedCuboid piece : board.getPlacedCuboid()) {
+                        boardWriter.println(piece.x + " " + piece.y + " " + piece.length + " " + piece.width);
+                    }
+                    boardWriter.flush();
+                } else {
+                    fw.write(board.toString());
+                    fw.write("Actual workpiece utilization U: "
+                            + formatPercent(exeResult.actualContainerUtilizations.get(j)) + "%\n");
+                }
+            }
 
             for (int k = 0; k < rectList.size(); k++) {
                 double[] rect1 = rectList.get(k);
@@ -214,7 +240,7 @@ public class LoadingTestRun {
                 }
             }
 
-            writeStatistics(pwStatistics, exeResult.solutions.get(j), j + 1);
+            writeStatistics(pwStatistics, board, j + 1, mixedPacking);
             pwStatistics.flush();
         }
 
@@ -230,13 +256,23 @@ public class LoadingTestRun {
         pwTotal.println("Unplaced workpieces: " + (numOfWorkpiece - workpieceNum));
         pwTotal.println("Board counts describe: " + (exeResult.complete ? "complete solution" : "partial layout only"));
         pwTotal.println("Number of sheets used in this batch: " + containerCount);
-        pwTotal.println("Equivalent container count (N): " + formatDecimal(exeResult.equivalentContainerCount));
+        pwTotal.println((mixedPacking ? "Equivalent container count (N_eq): " : "Equivalent container count (N): ")
+                + formatDecimal(exeResult.equivalentContainerCount));
         pwTotal.println("Priority containers (Sp): " + exeResult.priorityBoardCount);
         pwTotal.println("Ordinary containers (So): " + exeResult.ordinaryBoardCount);
         pwTotal.println("S = Sp + So: " + (exeResult.priorityBoardCount + exeResult.ordinaryBoardCount));
-        pwTotal.println("Average utilization rate of this batch: " + exeResult.avgUtilization + "%");
-        pwTotal.println("Actual average utilization (Uagv): "
-                + formatPercent(exeResult.actualAverageUtilization) + "%");
+        if (mixedPacking) {
+            pwTotal.println("Input workpiece area (mm^2): " + exeResult.inputActualWorkpieceArea);
+            pwTotal.println("Placed workpiece area (mm^2): " + exeResult.actualTotalWorkpieceArea);
+            pwTotal.println("Unplaced workpiece area (mm^2): " + exeResult.unplacedActualWorkpieceArea);
+            pwTotal.println("Actual used board area (mm^2): " + exeResult.actualTotalBoardArea);
+            pwTotal.println("Equivalent used board area (mm^2): " + exeResult.equivalentTotalBoardArea);
+            writeMaterialUtilization(pwTotal, exeResult);
+        } else {
+            pwTotal.println("Average utilization rate of this batch: " + exeResult.avgUtilization + "%");
+            pwTotal.println("Actual average utilization (Uagv): "
+                    + formatPercent(exeResult.equivalentAverageUtilization) + "%");
+        }
         writeSolveTiming(pwTotal, exeResult);
         writeInsertionMonitoring(pwTotal, exeResult);
         writeMixedRepackMonitoring(pwTotal, "Priority", exeResult.priorityRepackStatistics);
@@ -258,44 +294,96 @@ public class LoadingTestRun {
         pwStatistics.close();
         pwTotal.close();
 
-        // 每次排样完成后写出同目录的 JSON 报告，供结果分析 Agent 直接读取。
-        // 写报告只读取最终结果，不影响既有 CSV、日志或算法决策。
-        Path runReportPath = RunReportWriter.write(
+        String caseName = oPath.getFileName() == null ? "unknown" : oPath.getFileName().toString();
+        RunReportWriter.write(
                 oPath,
-                oPath.getFileName() == null ? "unknown" : oPath.getFileName().toString(),
+                caseName,
                 exeResult,
                 numOfWorkpiece,
-                workpieceNum);
-        System.setOut(oldout);
-
-        System.out.println("结果: " + (exeResult.timedOut ? "超时 TIMEOUT" : "完成 COMPLETED")
-                + ", 已排=" + workpieceNum + "/" + numOfWorkpiece
-                + ", 完整解=" + exeResult.complete + ", 超时阶段=" + exeResult.timeoutStage);
-        // 控制台与 total.txt 使用完全相同的时间字段和秒单位。
-        writeSolveTiming(new PrintWriter(System.out, true), exeResult);
-        writeInsertionMonitoring(new PrintWriter(System.out, true), exeResult);
-        writeMixedRepackMonitoring(new PrintWriter(System.out, true), "Priority", exeResult.priorityRepackStatistics);
-        writeMixedRepackMonitoring(new PrintWriter(System.out, true), "Ordinary", exeResult.ordinaryRepackStatistics);
-        System.out.println("运行报告: " + runReportPath.toAbsolutePath());
-        if (exeResult.rectangleLowerBound != null) {
-            System.out.println("矩形案例下界: " + exeResult.rectangleLowerBound.lowerBound()
-                    + ", 当前板数: " + containerCount
-                    + ", 停止原因: " + exeResult.priorityRepackStatistics.stopReason);
-        }
-        if (exeResult.complete && !exeResult.timedOut) {
-            System.out.println("The algorithm executed successfully and the optimization results have been output.");
-        } else if (exeResult.timedOut) {
-            System.out.println("Global packing time limit reached; search stopped. "
-                    + (exeResult.complete ? "A complete incumbent is available." : "Partial layout is not a feasible complete solution."));
-        } else {
-            System.out.println("The number of workpieces in the result does not match the input data!!!");
-        }
-        return new String[]{firstPlacedName(exeResult), numOfWorkpiece + "", containerCount + "",
+                workpieceNum,
+                mixedPacking);
+        writeConsoleSummary(oldout, caseName, exeResult, workpieceNum, numOfWorkpiece, containerCount,
+                mixedPacking);
+        String[] summary = {firstPlacedName(exeResult), numOfWorkpiece + "", containerCount + "",
                 formatDecimal(exeResult.equivalentContainerCount),
-                formatPercent(exeResult.actualAverageUtilization) + "%",
+                formatPercent(exeResult.equivalentAverageUtilization) + "%",
                 exeResult.priorityBoardCount + "", exeResult.ordinaryBoardCount + "",
                 formatSeconds(exeResult.totalPackingTimeMs) + "s",
                 exeResult.timedOut ? "TIMEOUT" : "COMPLETED", Boolean.toString(exeResult.complete)};
+        if (mixedPacking) {
+            summary = Arrays.copyOf(summary, summary.length + 1);
+            summary[10] = formatPercent(exeResult.actualAverageUtilization) + "%";
+        }
+        return summary;
+    }
+
+    private static void verifyPhysicalAreas(List<Instance> instances, ExecutionResult result, int inputCount) {
+        Set<PhysicalWorkpiece> unplaced = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (Instance instance : instances) {
+            for (Box box : instance.boxes) {
+                for (int index = 0; index < box.physicalPieceCount(); index++) {
+                    unplaced.add(box.physicalPieceAt(index));
+                }
+            }
+        }
+        if (unplaced.size() != inputCount) {
+            throw new IllegalStateException("Physical workpiece count differs from the input quantity.");
+        }
+        result.inputActualWorkpieceArea = unplaced.stream().mapToDouble(PhysicalWorkpiece::areaMm2).sum();
+        for (Solution board : result.solutions) {
+            for (PlacedCuboid placed : board.getPlacedCuboid()) {
+                if (!unplaced.remove(placed.physicalWorkpiece)) {
+                    throw new IllegalStateException("Unknown or duplicate physical workpiece: " + placed.box.id);
+                }
+            }
+        }
+        result.unplacedActualWorkpieceArea = unplaced.stream().mapToDouble(PhysicalWorkpiece::areaMm2).sum();
+        double areaDifference = result.inputActualWorkpieceArea - result.actualTotalWorkpieceArea
+                - result.unplacedActualWorkpieceArea;
+        if (unplaced.size() != Arrays.stream(result.unplacedCounts).sum()
+                || Math.abs(areaDifference) > Math.max(1e-6, 1e-12 * result.inputActualWorkpieceArea)) {
+            throw new IllegalStateException("Physical workpiece count or area was not conserved.");
+        }
+    }
+
+    private static void writeConsoleSummary(PrintStream console, String caseName, ExecutionResult result,
+                                            int placed, int input, int boardCount, boolean mixedPacking) {
+        String status = result.timedOut ? "TIMEOUT" : result.complete ? "COMPLETED" : "INCOMPLETE";
+        console.printf(Locale.ROOT, "排样 %s | %s | 完整解=%s | 已排=%d/%d | 板数=%d | 排样时间=%ss",
+                caseName, status, result.complete, placed, input, boardCount,
+                formatSeconds(result.totalPackingTimeMs));
+        if (mixedPacking) {
+            console.printf(Locale.ROOT, " | Sp=%d | So=%d | N_eq=%s | U_act=%s%% | U_eq=%s%%",
+                    result.priorityBoardCount, result.ordinaryBoardCount, formatDecimal(result.equivalentContainerCount),
+                    formatPercent(result.actualAverageUtilization), formatPercent(result.equivalentAverageUtilization));
+        } else {
+            console.printf(Locale.ROOT, " | 利用率=%s%%", formatPercent(result.equivalentAverageUtilization));
+        }
+        if (result.rectangleLowerBound != null) {
+            console.printf(Locale.ROOT, " | 下界=%d | 停止原因=%s",
+                    result.rectangleLowerBound.lowerBound(), result.priorityRepackStatistics.stopReason);
+        }
+        if (result.timedOut) {
+            console.print(" | 超时阶段=" + result.timeoutStage);
+        }
+        console.println();
+        if (mixedPacking) {
+            console.printf(Locale.ROOT, "阶段耗时 | 优先件初排+优化=%ss | 插入=%ss | 普通件初排+优化=%ss%n",
+                    formatSeconds(result.prioritySolveTimeMs + result.priorityOptimizeTimeMs),
+                    formatSeconds(result.ordinaryInsertionTimeMs),
+                    formatSeconds(result.ordinarySolveTimeMs + result.ordinaryOptimizeTimeMs));
+        }
+    }
+
+    private static void writeMaterialUtilization(PrintWriter writer, ExecutionResult result) {
+        writer.println("Actual utilization U_act: " + formatPercent(result.actualAverageUtilization) + "%");
+        writer.println("Equivalent utilization U_eq: " + formatPercent(result.equivalentAverageUtilization) + "%");
+    }
+
+    private static void writePhysicalBoard(PrintWriter writer, Solution board, int number) {
+        writer.println("Board " + number + " | board area (mm^2): " + board.getInst().getBoardAreaMm2()
+                + " | workpiece area (mm^2): " + board.getActualWorkpieceArea()
+                + " | actual board utilization U_b: " + formatPercent(board.getActualBoardUtilization()) + "%");
     }
 
     /** 按原始案例计算一次，拒绝将被过滤或方向不一致的输入当成完整案例。 */
@@ -344,7 +432,7 @@ public class LoadingTestRun {
     }
 
 
-    /** 混排调度监控同步进入total和控制台；不为纯矩形增加调度输出。 */
+    /** 将混排调度监控写入结果文件。 */
     private static void writeMixedRepackMonitoring(PrintWriter writer, String stage, RepackStatistics stats) {
         if (!stats.mixedAdaptive) return;
         writer.println(stage + " optimization policy: mixed_time_sliced_vns");
@@ -430,7 +518,8 @@ public class LoadingTestRun {
      * 输出一张板材的统计信息。整体排样后同一张板可以同时包含两种 Color，
      * 因此不能再使用第一件工件的颜色代表整张板。
      */
-    private static void writeStatistics(PrintWriter writer, Solution solution, int boardNumber) {
+    private static void writeStatistics(PrintWriter writer, Solution solution, int boardNumber,
+                                        boolean mixedPacking) {
         int priorityCount = 0;
         int ordinaryCount = 0;
         double priorityArea = 0;
@@ -440,16 +529,29 @@ public class LoadingTestRun {
             if ("1".equals(placedCuboid.box.color)
                     || "true".equalsIgnoreCase(placedCuboid.box.color)) {
                 priorityCount++;
-                priorityArea += placedCuboid.getVolume();
+                priorityArea += mixedPacking ? placedCuboid.getActualWorkpieceArea() : placedCuboid.getVolume();
             } else {
                 ordinaryCount++;
-                ordinaryArea += placedCuboid.getVolume();
+                ordinaryArea += mixedPacking ? placedCuboid.getActualWorkpieceArea() : placedCuboid.getVolume();
             }
         }
 
         String color = priorityCount > 0 && ordinaryCount > 0
                 ? "MIXED"
                 : priorityCount > 0 ? "1" : "0";
+
+        if (mixedPacking) {
+            Instance instance = solution.getInst();
+            double boardArea = instance.getBoardAreaMm2();
+            double pieceArea = priorityArea + ordinaryArea;
+            String name = solution.getPlacedCuboid().isEmpty() ? "unknown" : solution.getPlacedCuboid().get(0).box.name;
+            writer.println(name + "," + boardNumber + "," + color + ","
+                    + instance.getBoardLengthMm() + "*" + instance.getBoardWidthMm() + ","
+                    + boardArea + "," + (priorityCount + ordinaryCount) + "," + pieceArea + ","
+                    + formatPercent(solution.getActualBoardUtilization()) + "," + (boardArea - pieceArea) + ","
+                    + priorityCount + "," + ordinaryCount + "," + priorityArea + "," + ordinaryArea);
+            return;
+        }
 
         writer.println(solution.getPlacedCuboid().isEmpty()
                 ? "unknown," + boardNumber + "," + color + ","
