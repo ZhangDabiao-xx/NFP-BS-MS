@@ -368,10 +368,13 @@ public class LoadingTestRun {
         }
         console.println();
         if (mixedPacking) {
-            console.printf(Locale.ROOT, "阶段耗时 | 优先件初排+优化=%ss | 插入=%ss | 普通件初排+优化=%ss%n",
-                    formatSeconds(result.prioritySolveTimeMs + result.priorityOptimizeTimeMs),
+            console.printf(Locale.ROOT, "阶段耗时 | 优先件初排=%ss | 优先件优化=%ss | 插入=%ss"
+                            + " | 普通件初排=%ss | 普通件优化=%ss%n",
+                    formatSeconds(result.prioritySolveTimeMs),
+                    formatSeconds(result.priorityOptimizeTimeMs),
                     formatSeconds(result.ordinaryInsertionTimeMs),
-                    formatSeconds(result.ordinarySolveTimeMs + result.ordinaryOptimizeTimeMs));
+                    formatSeconds(result.ordinarySolveTimeMs),
+                    formatSeconds(result.ordinaryOptimizeTimeMs));
         }
     }
 

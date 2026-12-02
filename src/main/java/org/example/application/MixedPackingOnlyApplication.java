@@ -8,12 +8,12 @@ import java.nio.file.Path;
 
 /** 混排实验入口二：复用 NFP，只执行矩形化和排样；独立于 CLASSData 纯矩形入口。 */
 public final class MixedPackingOnlyApplication {
-    private static final Path INPUT_PATH = Path.of("data", "inputData3");
-    private static final Path NFP_PATH = Path.of("data", "irrectangle2", "new300","test6_300s","NPF");
+    private static final Path INPUT_PATH = Path.of("data", "inputData2");
+    private static final Path NFP_PATH = Path.of("data", "Test_12_02", "NPF");
 
     /** null 沿用 PackingRuntimeConfig；可在 IDE 改成 60L、120L 等秒数。 */
     private static final Long PACKING_SECONDS = null;
-    private static final int RUN_COUNT = 1;
+    private static final int RUN_COUNT = 10;
     private static final boolean ENABLE_CONVERGENCE_STATISTICS = false;
     private static final long SAMPLE_INTERVAL_MS = 1_000L;
 
@@ -27,7 +27,7 @@ public final class MixedPackingOnlyApplication {
             }
             Path input = args.length == 0 ? INPUT_PATH : Path.of(args[0]);
             Path nfp = args.length == 0 ? NFP_PATH : Path.of(args[1]);
-            Path output = Path.of("data", "pack_12_01_4", "test"+(i+1)+"_300s");
+            Path output = Path.of("data", "Test_12_02","4", "test"+(i+1)+"_300s");
             Long seconds = args.length == 4 ? Long.valueOf(args[3]) : PACKING_SECONDS;
             var statistics = new PackingConvergenceRecorder.Config(ENABLE_CONVERGENCE_STATISTICS,
                     SAMPLE_INTERVAL_MS, output.resolve("convergence"));

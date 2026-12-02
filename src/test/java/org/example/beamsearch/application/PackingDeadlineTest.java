@@ -210,7 +210,8 @@ class PackingDeadlineTest {
         assertTrue(console.get(0).contains("0/2"));
         assertTrue(console.get(0).contains("U_act="));
         assertTrue(console.get(0).contains("U_eq="));
-        assertEquals("阶段耗时 | 优先件初排+优化=0.000s | 插入=0.000s | 普通件初排+优化=0.000s", console.get(1));
+        assertEquals("阶段耗时 | 优先件初排=0.000s | 优先件优化=0.000s | 插入=0.000s"
+                + " | 普通件初排=0.000s | 普通件优化=0.000s", console.get(1));
         assertTrue(total.contains("Packing status: TIMEOUT"));
         assertTrue(total.contains("Complete feasible packing: false"));
         assertTrue(total.contains("Unplaced workpieces: 2"));

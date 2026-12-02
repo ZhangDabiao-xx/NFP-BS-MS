@@ -13,7 +13,7 @@ import java.nio.file.Path;
 public final class BaselinePackingApplication {
 
     //运行次数
-    private static final int number = 1;
+    private static final int number = 10;
     /**
      * 收敛统计开关：只有设为 true 才采样和输出 CSV，不影响纯矩形入口。
      */
@@ -36,11 +36,11 @@ public final class BaselinePackingApplication {
 
         for (int i = 0; i < number; i++) {
             System.out.printf("完整混排 %d/%d%n", i + 1, number);
-            Path DEFAULT_CASE_PATH = Path.of("data", "ALClass");
+            Path DEFAULT_CASE_PATH = Path.of("data", "inputData3");
             /* 默认 NFP 输出目录。 */
-            Path NFP_OUTPUT_DIRECTORY = Path.of("data", "irrectangle2", "ALClass", "test"+(i+1)+"_600s", "NPF");
+            Path NFP_OUTPUT_DIRECTORY = Path.of("data", "irrectangle3", "300", "test"+(i+1)+"_300s", "NPF");
             /* 默认混排输出目录；桥接文件保存在其 material/<案例名>/ 子目录。 */
-            Path PACKING_OUTPUT_DIRECTORY = Path.of("data", "irrectangle2", "ALClass", "test"+(i+1)+"_600s", "Packing");
+            Path PACKING_OUTPUT_DIRECTORY = Path.of("data", "irrectangle3", "300", "test"+(i+1)+"_300s", "Packing");
             run(DEFAULT_CASE_PATH, NFP_OUTPUT_DIRECTORY, PACKING_OUTPUT_DIRECTORY, statistics);
         }
 
